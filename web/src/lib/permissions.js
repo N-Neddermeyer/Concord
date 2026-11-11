@@ -17,6 +17,7 @@ export const P = {
   CHANGE_NICKNAME: 1 << 26,
   MANAGE_NICKNAMES: 1 << 27,
   MANAGE_ROLES: 1 << 28,
+  MANAGE_GUILD_EXPRESSIONS: 1 << 30, // emojis personalizados
 };
 
 export const ALL_PERMISSIONS = Object.values(P).reduce((a, b) => a | b, 0);
@@ -116,6 +117,7 @@ export const PERMISSION_GROUPS = [
       [P.VIEW_CHANNEL, 'Ver canais', 'Permite que os membros vejam os canais por padrão (exceto os canais privados).'],
       [P.MANAGE_CHANNELS, 'Gerenciar canais', 'Permite que os membros criem, editem ou excluam canais.'],
       [P.MANAGE_ROLES, 'Gerenciar cargos', 'Permite que os membros criem cargos e editem ou excluam cargos abaixo do seu cargo mais alto.'],
+      [P.MANAGE_GUILD_EXPRESSIONS, 'Gerenciar expressões', 'Permite que os membros adicionem, renomeiem ou excluam os emojis personalizados deste servidor.'],
       [P.VIEW_AUDIT_LOG, 'Ver registro de auditoria', 'Permite que os membros vejam um registro de quem fez quais alterações neste servidor.'],
       [P.MANAGE_GUILD, 'Gerenciar servidor', 'Permite que os membros alterem o nome, o ícone e o banner do servidor e vejam todos os convites.'],
     ],

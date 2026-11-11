@@ -4,13 +4,16 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { openMenu, openPopout, showError } from '../lib/dialogs.js';
-import { recentEmoji } from '../lib/emoji.js';
+import { availableEmojis, decodeEmojis, encodeEmojis, usableRecent } from '../lib/emoji.js';
 import {
   copyText, deleteMessage, editMessage, isUserMessage, markUnread, messageLink, pinMessage, toggleReaction, unpinMessage,
 } from '../lib/messages.js';
+import { getState } from '../lib/store.js';
 import { formatDateTime, formatMessageTime, formatTime } from '../lib/util.js';
 import MessageAttachments from './Attachments.jsx';
 import Avatar from './Avatar.jsx';
+import { EmojiGlyph, emojiLabel } from './Emoji.jsx';
+import MessageEmbeds, { isOnlyImageLink } from './Embeds.jsx';
 import EmojiPicker from './EmojiPicker.jsx';
 import Markdown, { InlineMarkdown, isJumbo } from './Markdown.jsx';
 import { ThreadPreview } from './Threads.jsx';
@@ -146,8 +149,10 @@ function StarterMessage({ message, ctx }) {
 
 // --- edição inline ---
 
+const emojisFor = (message) => availableEmojis(getState(), getState().channels[message.channel_id]?.guild_id);
+
 function Editor({ message, onDone }) {
-  const [value, setValue] = useState(message.content);
+  const [value, setValue] = useState(() => decodeEmojis(message.content, emojisFor(message)));
   const ref = useRef(null);
   useEffect(() => {
     const el = ref.current;
@@ -156,7 +161,7 @@ function Editor({ message, onDone }) {
   }, []);
 
   const save = async () => {
-    const content = value.trim();
+    const content = encodeEmojis(value.trim(), emojisFor(message));
     if (content === message.content) return onDone();
     // Com anexos, apagar o texto só remove o texto; sem anexos, é excluir a mensagem.
     if (!content && !message.attachments?.length) {
@@ -211,10 +216,10 @@ function Reactions({ message, ctx }) {
           <button
             key={r.emoji}
             className={`reaction${r.user_ids.includes(ctx.me.id) ? ' me' : ''}`}
-            title={`${names} reagiu com ${r.emoji}`}
+            title={`${names} reagiu com ${emojiLabel(r.emoji)}`}
             onClick={() => toggleReaction(message, r.emoji)}
           >
-            <span className="reaction-emoji">{r.emoji}</span>
+            <EmojiGlyph value={r.emoji} className="reaction-emoji" />
             <span className="reaction-count">{r.user_ids.length}</span>
           </button>
         );
@@ -255,8 +260,8 @@ export function messageMenuItems(message, ctx, anchorRect) {
     ctx.canReact && {
       custom: (close) => (
         <div className="menu-reactions">
-          {recentEmoji().slice(0, 4).map((emoji) => (
-            <button key={emoji} onClick={() => { close(); toggleReaction(message, emoji); }}>{emoji}</button>
+          {usableRecent(emojisFor(message)).slice(0, 4).map((emoji) => (
+            <button key={emoji} title={emojiLabel(emoji)} onClick={() => { close(); toggleReaction(message, emoji); }}><EmojiGlyph value={emoji} /></button>
           ))}
         </div>
       ),
@@ -298,7 +303,7 @@ export default function Message({ message: m, grouped, ctx }) {
 
   const body = editing
     ? <Editor message={m} onDone={() => ctx.onEdit(null)} />
-    : (m.content || m.edited_timestamp) && (
+    : (m.content || m.edited_timestamp) && !(isOnlyImageLink(m) && !m.edited_timestamp) && (
       <div className={`content${isJumbo(m.content) ? ' jumbo' : ''}`}>
         <Markdown text={m.content} {...markdownProps(ctx)} />
         {m.edited_timestamp && <span className="edited" title={formatDateTime(m.edited_timestamp)}> (editado)</span>}
@@ -352,6 +357,7 @@ export default function Message({ message: m, grouped, ctx }) {
             </>
           )}
           <MessageAttachments message={m} />
+          <MessageEmbeds message={m} canSuppress={own || (!!ctx.channel.guild_id && ctx.canManage)} />
           <Reactions message={m} ctx={ctx} />
           {thread && <ThreadPreview thread={thread} onOpen={() => ctx.onOpenThread(thread)} />}
         </div>
@@ -386,5 +392,6 @@ export default function Message({ message: m, grouped, ctx }) {
 
 // Abre o seletor de emoji ao lado do elemento clicado e reage com o escolhido.
 export function openReactionPicker(message, rect) {
-  openPopout({ Component: EmojiPicker, props: { onPick: (emoji) => toggleReaction(message, emoji) }, rect, side: 'left' });
+  const guildId = getState().channels[message.channel_id]?.guild_id ?? null;
+  openPopout({ Component: EmojiPicker, props: { onPick: (emoji) => toggleReaction(message, emoji), guildId }, rect, side: 'left' });
 }

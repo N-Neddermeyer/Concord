@@ -110,6 +110,20 @@ direta, por STUN ou retransmitida pelo TURN, e o ping.
   `\` para escapar) e emojis grandes quando a mensagem só tem emojis. "Fulano está digitando…"
   embaixo do campo. Autocompletar de `@membro` (com `@everyone`/`@here` em servidor), `#canal` e
   `:emoji`, com setas, Tab/Enter e Esc. Botão de emoji no campo. O rascunho fica guardado por canal.
+- **Emojis personalizados**: aba **Emoji** nas configurações do servidor (permissão "Gerenciar
+  expressões"): enviar PNG, JPEG, GIF ou WebP de até 256 KB (imagens maiores que 128 px são reduzidas;
+  GIF fica animado), renomear na própria lista e excluir, com quem enviou cada um. Até 50 estáticos e
+  50 animados por servidor. Usar com `:nome:` (autocompletar e seletor de emoji, com uma seção por
+  servidor) em mensagens e reações; os emojis de todos os seus servidores valem em qualquer canal.
+  Na mensagem vão como `<:nome:id>`, como no Discord, e quem não está no servidor do emoji também vê.
+  Emoji excluído aparece como `:nome:`. Entram no registro de auditoria.
+- **Prévias de links**: o servidor abre os links da mensagem (até 5) e mostra um cartão com site,
+  título, descrição e imagem (tags Open Graph), ou a própria imagem quando o link é de uma imagem
+  (aí o texto do link some, como no Discord). A prévia chega alguns segundos depois da mensagem.
+  `<link>`, links em código e em spoiler não ganham prévia; o autor (ou quem gerencia mensagens)
+  pode "Remover prévias" no X. As imagens passam pelo servidor, então os apps não acessam o site de
+  terceiros. O servidor só acessa endereços públicos da internet (nunca a rede local, `localhost` ou
+  o próprio computador, nem por redirecionamento). Para desligar: `LINK_PREVIEWS=0`.
 - **Anexos**: botão +, arrastar e soltar (Shift ao soltar envia direto) ou colar. Até 10 arquivos de
   até 10 MB, com prévia, spoiler e renomear antes de enviar, e barra de progresso com cancelar. Colar
   um texto que passa de 2000 caracteres vira `message.txt`. Na mensagem: imagens em mosaico (clique
@@ -123,6 +137,10 @@ direta, por STUN ou retransmitida pelo TURN, e o ping.
 - **Servidores**: criar (com ícone) / entrar por convite, menu do servidor, categorias recolhíveis,
   canais de texto e voz, tópico do canal, não lidas e menções, lista de membros agrupada por cargo.
   Banner no topo da lista de canais e mensagem aleatória de boas-vindas (tipo 7) no canal de sistema.
+- **Pastas de servidores**: na barra da esquerda, soltar um servidor no meio de outro cria uma pasta
+  (soltar no meio da pasta põe dentro; acima/abaixo reordena). Fechada mostra as miniaturas e soma
+  não lidas e menções; clicar abre. Clique direito: "Configurações da pasta" (nome e cor) e "Desfazer
+  pasta". Ordem e pastas ficam salvas na conta (`guild_folders`, como no Discord).
 - **Categorias e canais**: criar categoria, criar canal dentro dela (o canal nasce sincronizado com
   as permissões da categoria), "Canal privado" / "Categoria privada" com a escolha de membros e cargos,
   arrastar para reordenar canais e categorias (e servidores na barra da esquerda, salvo na conta),
@@ -137,10 +155,14 @@ direta, por STUN ou retransmitida pelo TURN, e o ping.
 - **Apelidos**: "Editar perfil do servidor" no menu do servidor, "Alterar apelido" no clique direito
   do membro (Alterar apelido / Gerenciar apelidos). O apelido aparece nas mensagens, menções, lista
   de membros, voz e notificações.
-- **Configurações de usuário**: Minha conta (nome de usuário, senha), Perfis (nome exibido, avatar,
+- **Configurações de usuário**: Minha conta (nome de usuário, senha, desativar e excluir a conta), Perfis (nome exibido, avatar,
   cor do banner, sobre mim, com prévia), Aparência (claro/escuro/ônix, compacto, fonte, zoom),
   Voz e vídeo (dispositivos, volume, teste de microfone, sensibilidade, processamento),
   Notificações, Atalhos de teclado, Sair.
+- **Desativar e excluir a conta** (pedem a senha; quem é dono de servidor precisa excluí-lo antes):
+  desativar encerra as sessões e a pessoa fica offline; ao entrar de novo o app pergunta se quer
+  reativar. Excluir tira a pessoa de servidores e grupos, desfaz amizades, pedidos e bloqueios, apaga
+  as notas e anonimiza o perfil; as mensagens ficam como "Usuário excluído" e o nome de usuário fica livre.
 - **Configurações do servidor**: Visão geral (ícone, nome, canal de mensagens do sistema, boas-vindas,
   banner), Cargos (cor, exibir separadamente, permissões, membros, ordem), Registro de auditoria
   (filtros por usuário e ação, detalhes de cada mudança, atualiza em tempo real), Membros (cargos,
@@ -208,23 +230,31 @@ dispositivo (`localStorage`), não na conta.
 Fica em `server/data/clone.db`. O esquema é versionado por `PRAGMA user_version` e migrado
 automaticamente ao subir o servidor; a cópia `clone.db.bak-antes-v1` é o banco antes da
 primeira migração. Os anexos ficam em `server/data/attachments/` (um diretório por arquivo).
+As imagens dos emojis personalizados ficam no próprio banco (somem junto com o servidor), e
+`server/data/media-secret` é a chave que assina os endereços das imagens das prévias de links.
 Só imagem, vídeo e áudio abrem no navegador; os demais tipos são sempre servidos como download.
 
 ## Limitações conhecidas
 
+- Excluir a conta é na hora (sem os 14 dias do Discord para desistir) e não há "Transferir
+  propriedade" do servidor: quem é dono precisa excluir os servidores antes de desativar ou excluir.
 - Sem logo própria por enquanto: o botão de início usa um ícone genérico e a bandeja um círculo.
 - Voz P2P em malha: boa para poucas pessoas na mesma rede. Para mais gente, troque por um SFU (LiveKit, mediasoup).
 - STUN/TURN: o clone não traz um servidor TURN; para chamadas pela internet configure um (veja acima).
 - Pressione para falar fora de foco: só no Windows, e pode não detectar a tecla quando o app em foco
   roda como administrador (o mesmo problema do Discord; não testado aqui). Atalho de uma tecla só,
   sem combinações.
-- Sem emojis personalizados. Blocos de código sem cores de sintaxe.
+- Blocos de código sem cores de sintaxe. Emojis personalizados não entram no status personalizado,
+  e dois emojis com o mesmo nome em servidores diferentes: `:nome:` usa o do servidor atual (ou o
+  primeiro da barra); escolher pelo seletor não desfaz o empate.
+- Prévias de links: sem player de vídeo (YouTube etc. viram cartão com a imagem) e sem prévias de
+  sites da rede local. Ficam guardadas na mensagem; editar o texto busca de novo.
 - Som da tela: no desktop só no Windows, e é o som do sistema inteiro (menos o do app), mesmo ao
   compartilhar uma única janela — o Discord captura só o som daquele aplicativo.
 - Conversas: só as públicas (sem conversas privadas nem canais de fórum). O clone não tem os bits de
   permissão de 64 bits do Discord, então criar e falar em conversas segue "Enviar mensagens", e
   gerenciá-las (bloquear, excluir, editar as dos outros) segue "Gerenciar mensagens" ou "Gerenciar canais".
-- Pesquisa sem ordenação por relevância e sem `tem: incorporação` (não há prévia de links).
+- Pesquisa sem ordenação por relevância e sem `tem: incorporação`.
 - Permissões de voz além de "Conectar" (falar, vídeo, mutar outros) não existem: a mídia é P2P e
   o servidor não teria como impor. Convites são do servidor, não de um canal.
 - Vídeo em malha: cada um envia sua câmera/tela para cada participante, então pesa com muita gente.

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api } from '../lib/api.js';
+import { confirmDialog } from '../lib/dialogs.js';
 
 export default function Auth({ onToken }) {
   const [mode, setMode] = useState('login');
@@ -16,6 +17,24 @@ export default function Auth({ onToken }) {
       const { token } = await api(`/auth/${mode}`, { method: 'POST', body: { username, password } });
       onToken(token);
     } catch (err) {
+      // Conta desativada: como no Discord, oferece reativar.
+      if (err.data?.code === 'ACCOUNT_DISABLED') {
+        const ok = await confirmDialog({
+          title: 'Conta desativada',
+          body: 'Esta conta foi desativada. Deseja reativá-la e entrar?',
+          confirmLabel: 'Reativar conta',
+        });
+        if (ok) {
+          try {
+            const { token } = await api('/auth/login', { method: 'POST', body: { username, password, reactivate: true } });
+            return onToken(token);
+          } catch (again) {
+            err = again;
+          }
+        } else {
+          return setBusy(false);
+        }
+      }
       setError(err.message);
       setBusy(false);
     }

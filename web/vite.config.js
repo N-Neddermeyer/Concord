@@ -8,6 +8,8 @@ export default defineConfig({
     proxy: {
       '/api': 'http://127.0.0.1:3001',
       '/attachments': 'http://127.0.0.1:3001',
+      '/emojis': 'http://127.0.0.1:3001',
+      '/embed-media': 'http://127.0.0.1:3001',
       '/gateway': { target: 'ws://127.0.0.1:3001', ws: true },
     },
   },

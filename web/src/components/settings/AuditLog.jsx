@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Hash, Link, MessagesSquare, Pin, Server, Shield, Trash2, UserCog, UserMinus, UserX } from 'lucide-react';
+import { ChevronDown, ChevronRight, Hash, Link, MessagesSquare, Pin, Server, Shield, Smile, Trash2, UserCog, UserMinus, UserX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../../lib/api.js';
 import { PERMISSION_GROUPS } from '../../lib/permissions.js';
@@ -26,6 +26,9 @@ const A = {
   ROLE_DELETE: 32,
   INVITE_CREATE: 40,
   INVITE_DELETE: 42,
+  EMOJI_CREATE: 60,
+  EMOJI_UPDATE: 61,
+  EMOJI_DELETE: 62,
   MESSAGE_DELETE: 72,
   MESSAGE_PIN: 74,
   MESSAGE_UNPIN: 75,
@@ -53,6 +56,9 @@ const ACTION_FILTERS = [
   [A.ROLE_DELETE, 'Excluir cargo'],
   [A.INVITE_CREATE, 'Criar convite'],
   [A.INVITE_DELETE, 'Excluir convite'],
+  [A.EMOJI_CREATE, 'Criar emoji'],
+  [A.EMOJI_UPDATE, 'Atualizar emoji'],
+  [A.EMOJI_DELETE, 'Excluir emoji'],
   [A.MESSAGE_DELETE, 'Excluir mensagem'],
   [A.MESSAGE_PIN, 'Fixar mensagem'],
   [A.MESSAGE_UNPIN, 'Desafixar mensagem'],
@@ -66,8 +72,8 @@ const permissionList = (bits) => [...PERMISSION_NAMES].filter(([flag]) => bits &
 
 // Cor e ícone de cada entrada: criar (verde), atualizar (amarelo), excluir (vermelho).
 function tone(action) {
-  if ([A.CHANNEL_CREATE, A.CHANNEL_OVERWRITE_CREATE, A.ROLE_CREATE, A.INVITE_CREATE, A.MEMBER_BAN_REMOVE, A.MESSAGE_PIN, A.THREAD_CREATE].includes(action)) return 'create';
-  if ([A.CHANNEL_DELETE, A.CHANNEL_OVERWRITE_DELETE, A.ROLE_DELETE, A.INVITE_DELETE, A.MEMBER_KICK, A.MEMBER_BAN_ADD, A.MESSAGE_DELETE, A.MESSAGE_UNPIN, A.THREAD_DELETE].includes(action)) return 'delete';
+  if ([A.CHANNEL_CREATE, A.CHANNEL_OVERWRITE_CREATE, A.ROLE_CREATE, A.INVITE_CREATE, A.MEMBER_BAN_REMOVE, A.MESSAGE_PIN, A.THREAD_CREATE, A.EMOJI_CREATE].includes(action)) return 'create';
+  if ([A.CHANNEL_DELETE, A.CHANNEL_OVERWRITE_DELETE, A.ROLE_DELETE, A.INVITE_DELETE, A.MEMBER_KICK, A.MEMBER_BAN_ADD, A.MESSAGE_DELETE, A.MESSAGE_UNPIN, A.THREAD_DELETE, A.EMOJI_DELETE].includes(action)) return 'delete';
   return 'update';
 }
 function ActionIcon({ action }) {
@@ -78,6 +84,7 @@ function ActionIcon({ action }) {
     : action === A.MEMBER_UPDATE || action === A.MEMBER_ROLE_UPDATE ? UserCog
     : action >= 30 && action < 40 ? Shield
     : action >= 40 && action < 50 ? Link
+    : action >= 60 && action < 70 ? Smile
     : action >= 110 && action < 120 ? MessagesSquare
     : action === A.MESSAGE_DELETE ? Trash2 : Pin;
   return <span className={`audit-icon ${tone(action)}`}><Icon size={16} /></span>;
@@ -131,6 +138,7 @@ export default function AuditLog({ guild }) {
     ? who(entry.options.id)
     : <b>{entry.options?.id === guild.id ? '@everyone' : guild.roles[entry.options?.id]?.name ?? entry.options?.role_name ?? 'cargo excluído'}</b>);
   const threadName = (entry) => <b>{state.channels[entry.target_id]?.name ?? change(entry, 'name')?.new_value ?? change(entry, 'name')?.old_value ?? 'conversa excluída'}</b>;
+  const emojiName = (entry) => <b>:{guild.emojis?.find((x) => x.id === entry.target_id)?.name ?? change(entry, 'name')?.new_value ?? change(entry, 'name')?.old_value}:</b>;
   const isCategory = (entry) => (state.channels[entry.target_id]?.type ?? change(entry, 'type')?.old_value ?? change(entry, 'type')?.new_value) === 4;
 
   // Frase principal de cada entrada, no tom do registro de auditoria do Discord.
@@ -155,6 +163,9 @@ export default function AuditLog({ guild }) {
       case A.ROLE_DELETE: return <>{actor} excluiu o cargo {roleName(e)}</>;
       case A.INVITE_CREATE: return <>{actor} criou o convite <b>{change(e, 'code')?.new_value}</b></>;
       case A.INVITE_DELETE: return <>{actor} excluiu o convite <b>{change(e, 'code')?.old_value}</b></>;
+      case A.EMOJI_CREATE: return <>{actor} criou o emoji {emojiName(e)}</>;
+      case A.EMOJI_UPDATE: return <>{actor} atualizou o emoji {emojiName(e)}</>;
+      case A.EMOJI_DELETE: return <>{actor} excluiu o emoji {emojiName(e)}</>;
       case A.MESSAGE_DELETE: return <>{actor} excluiu uma mensagem de {who(e.target_id)} em {channelName(e, e.options?.channel_id)}</>;
       case A.MESSAGE_PIN: return <>{actor} fixou uma mensagem de {who(e.target_id)} em {channelName(e, e.options?.channel_id)}</>;
       case A.MESSAGE_UNPIN: return <>{actor} desafixou uma mensagem de {who(e.target_id)} em {channelName(e, e.options?.channel_id)}</>;

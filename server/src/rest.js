@@ -5,8 +5,9 @@ import express, { Router } from 'express';
 import { hashPassword, newToken, verifyPassword } from './auth.js';
 import {
   ATTACHMENTS_DIR, CHANNEL_CATEGORY, CHANNEL_DM, CHANNEL_GROUP_DM, CHANNEL_TEXT, CHANNEL_THREAD, CHANNEL_VOICE, MSG, REL, db, loadMessages,
-  messagePayload, privateUser, publicUser, q, toChannel, toOverwrite, toThread,
+  messagePayload, privateUser, publicUser, q, toChannel, toEmoji, toOverwrite, toThread,
 } from './db.js';
+import { linkTargets, previewsEnabled, sniffImage, unfurl } from './embeds.js';
 import {
   broadcastPresence,
   buildDmChannel,
@@ -14,6 +15,7 @@ import {
   buildMember,
   channelPermissionsOf,
   customStatusOf,
+  disconnectUser,
   disconnectVoice,
   dispatchToChannel,
   dispatchToGuild,
@@ -91,8 +93,13 @@ api.post('/auth/register', (req, res) => {
 
 api.post('/auth/login', (req, res) => {
   const user = q.userByName.get(String(req.body?.username ?? '').trim());
-  if (!user || !verifyPassword(String(req.body?.password ?? ''), user.password_hash)) {
+  if (!user || user.deleted || !verifyPassword(String(req.body?.password ?? ''), user.password_hash)) {
     fail(401, 'Usuário ou senha incorretos.');
+  }
+  // Conta desativada: como no Discord, entrar de novo a reativa (o cliente pede confirmação antes).
+  if (user.disabled_at) {
+    if (req.body?.reactivate !== true) fail(403, 'Esta conta está desativada.', { code: 'ACCOUNT_DISABLED' });
+    q.setDisabled.run(null, user.token, user.id);
   }
   res.json({ token: user.token });
 });
@@ -187,6 +194,50 @@ api.patch('/users/@me', (req, res) => {
   res.json({ user: privateUser(updated), token: updated.token });
 });
 
+// --- desativar e excluir a conta ---
+
+// As duas exigem a senha e que a pessoa não seja dona de nenhum servidor (como no Discord).
+function checkCanLeaveAccount(req) {
+  if (!verifyPassword(String(req.body?.password ?? ''), req.user.password_hash)) fail(400, 'A senha está incorreta.');
+  const owned = q.ownedGuilds.all(req.user.id);
+  if (owned.length) {
+    const names = owned.map((g) => g.name).join(', ');
+    const count = owned.length === 1 ? 'um servidor' : `${owned.length} servidores`;
+    fail(400, `Você é dono de ${count} (${names}). Exclua-${owned.length === 1 ? 'o' : 'os'} antes.`, { code: 'OWNS_GUILDS' });
+  }
+}
+
+// Desativar: encerra as sessões e a pessoa aparece offline; tudo continua como estava e
+// entrar de novo reativa a conta.
+api.post('/users/@me/disable', (req, res) => {
+  checkCanLeaveAccount(req);
+  q.setDisabled.run(now(), newToken(), req.user.id);
+  disconnectUser(req.user.id);
+  res.status(204).end();
+});
+
+// Excluir (na hora, sem os 14 dias do Discord): sai de servidores e grupos, desfaz amizades,
+// pedidos e bloqueios, apaga notas e anonimiza o perfil. As mensagens ficam, como "Usuário excluído".
+api.post('/users/@me/delete', (req, res) => {
+  checkCanLeaveAccount(req);
+  const me = req.user;
+  // Primeiro tira o acesso (anonimiza e troca o token); a limpeza vem depois, passo a passo,
+  // porque sair de grupo já posta mensagem em transação própria.
+  q.anonymizeUser.run(
+    `deleted_user_${randomBytes(6).toString('hex')}`, hashPassword(randomBytes(32).toString('hex')), newToken(), 'Usuário excluído', me.id,
+  );
+  disconnectUser(me.id);
+  for (const guild of q.guildsOf.all(me.id)) removeMember(guild, me.id);
+  for (const channel of q.dmChannelsOf.all(me.id)) {
+    if (channel.type === CHANNEL_GROUP_DM) removeFromGroup(channel, me, me.id);
+  }
+  for (const r of q.relatedRelationships.all(me.id)) removeRelationship(r.user_id, r.target_id);
+  q.deleteNotesOf.run(me.id);
+  const updated = q.userById.get(me.id);
+  dispatchToUsers([...relatedUserIds(me.id)].filter((id) => id !== me.id), 'USER_UPDATE', publicUser(updated));
+  res.status(204).end();
+});
+
 // --- amizades (mesma semântica do Discord: 1 amigo, 2 bloqueado, 3 recebido, 4 enviado) ---
 
 function setRelationship(userId, targetId, type) {
@@ -211,6 +262,9 @@ const sendFriendRequest = db.transaction((me, target) => {
   if (mine?.type === REL.BLOCKED) fail(400, 'Desbloqueie este usuário antes de enviar um pedido de amizade.');
   if (theirs?.type === REL.BLOCKED) fail(400, 'Hm, não funcionou. Verifique se o nome de usuário está correto.');
   if (mine?.type === REL.OUTGOING) return;
+  if (target.deleted || (target.disabled_at && mine?.type !== REL.INCOMING)) {
+    fail(400, 'Hm, não funcionou. Verifique se o nome de usuário está correto.');
+  }
 
   if (mine?.type === REL.INCOMING) {
     setRelationship(me.id, target.id, REL.FRIEND);
@@ -447,6 +501,9 @@ const AUDIT = {
   ROLE_DELETE: 32,
   INVITE_CREATE: 40,
   INVITE_DELETE: 42,
+  EMOJI_CREATE: 60,
+  EMOJI_UPDATE: 61,
+  EMOJI_DELETE: 62,
   MESSAGE_DELETE: 72,
   MESSAGE_PIN: 74,
   MESSAGE_UNPIN: 75,
@@ -655,20 +712,50 @@ for (const row of q.withCustomStatus.all()) {
   else q.setCustomStatus.run(null, row.id);
 }
 
-// Configurações sincronizadas: ordem dos servidores na barra (guild_positions) e status personalizado.
+const MAX_FOLDERS = 100;
+const FOLDER_ID = /^\d{1,20}$/;
+const MAX_FOLDER_NAME = 32;
+
+// Pastas: [{ id, name, color, guild_ids }]. Só servidores de que a pessoa é membro, cada um em
+// uma pasta só; pasta sem servidor nenhum some. color é um inteiro RGB ou null.
+function parseFolders(raw, mine) {
+  if (!Array.isArray(raw) || raw.length > MAX_FOLDERS) fail(400, 'Formato inválido.');
+  const used = new Set();
+  const ids = new Set();
+  const folders = [];
+  for (const f of raw) {
+    if (!f || typeof f !== 'object' || !Array.isArray(f.guild_ids)) fail(400, 'Formato inválido.');
+    const name = f.name == null ? null : String(f.name).trim().slice(0, MAX_FOLDER_NAME) || null;
+    const color = f.color == null ? null : Number(f.color);
+    if (color !== null && !(Number.isInteger(color) && color >= 0 && color <= 0xffffff)) fail(400, 'Cor de pasta inválida.');
+    let id = String(f.id ?? '');
+    if (!FOLDER_ID.test(id) || ids.has(id)) id = snowflake();
+    ids.add(id);
+    const guildIds = f.guild_ids.map(String).filter((g) => mine.has(g) && !used.has(g) && used.add(g));
+    if (guildIds.length) folders.push({ id, name, color, guild_ids: guildIds });
+  }
+  return folders;
+}
+
+// Configurações sincronizadas: ordem dos servidores na barra (guild_positions), pastas (guild_folders)
+// e status personalizado.
 api.patch('/users/@me/settings', (req, res) => {
   const body = req.body ?? {};
-  if (body.guild_positions === undefined && body.custom_status === undefined) fail(400, 'Nada para alterar.');
+  if (body.guild_positions === undefined && body.guild_folders === undefined && body.custom_status === undefined) {
+    fail(400, 'Nada para alterar.');
+  }
   const update = {};
+  const mine = new Set(q.guildsOf.all(req.user.id).map((g) => g.id));
   if (body.guild_positions !== undefined) {
     const positions = body.guild_positions;
     if (!Array.isArray(positions) || positions.length > 200) fail(400, 'Formato inválido.');
-    const mine = new Set(q.guildsOf.all(req.user.id).map((g) => g.id));
     update.guild_positions = [...new Set(positions.map(String))].filter((id) => mine.has(id));
   }
+  if (body.guild_folders !== undefined) update.guild_folders = parseFolders(body.guild_folders, mine);
   if (body.custom_status !== undefined) update.custom_status = parseCustomStatus(body.custom_status);
 
   if (update.guild_positions) q.setGuildPositions.run(JSON.stringify(update.guild_positions), req.user.id);
+  if (update.guild_folders) q.setGuildFolders.run(JSON.stringify(update.guild_folders), req.user.id);
   if (body.custom_status !== undefined) {
     q.setCustomStatus.run(update.custom_status && JSON.stringify(update.custom_status), req.user.id);
     scheduleStatusExpiry(req.user.id, update.custom_status);
@@ -1272,6 +1359,82 @@ api.delete('/guilds/:guildId/bans/:userId', (req, res) => {
   res.status(204).end();
 });
 
+// --- emojis personalizados ---
+
+const EMOJI_NAME = /^\w{2,32}$/;
+const EMOJI_IMAGE = /^data:image\/(?:png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+)$/;
+const MAX_EMOJI_BYTES = 256 * 1024; // como no Discord
+const MAX_EMOJIS = 50; // estáticos e, à parte, animados (servidor sem impulso no Discord)
+
+function emojiName(raw) {
+  const name = String(raw ?? '').trim();
+  if (!EMOJI_NAME.test(name)) fail(400, 'O nome do emoji precisa ter de 2 a 32 caracteres, só com letras, números e _.');
+  return name;
+}
+
+function broadcastEmojis(guildId) {
+  dispatchToGuild(guildId, 'GUILD_EMOJIS_UPDATE', { guild_id: guildId, emojis: q.emojisOf.all(guildId).map(toEmoji) });
+}
+
+function loadEmoji(req, guild) {
+  const emoji = q.emoji.get(req.params.emojiId);
+  if (!emoji || emoji.guild_id !== guild.id) fail(404, 'Emoji não encontrado.');
+  return emoji;
+}
+
+// Lista com quem enviou cada um (a aba Emoji das configurações do servidor).
+api.get('/guilds/:guildId/emojis', (req, res) => {
+  const { guild } = loadGuild(req);
+  res.json(q.emojisOf.all(guild.id).map((e) => {
+    const user = q.userById.get(e.user_id);
+    return { ...toEmoji(e), user: user ? publicUser(user) : null };
+  }));
+});
+
+api.post('/guilds/:guildId/emojis', (req, res) => {
+  const { guild } = loadGuild(req, P.MANAGE_GUILD_EXPRESSIONS);
+  const name = emojiName(req.body?.name);
+  const data = String(req.body?.image ?? '').match(EMOJI_IMAGE);
+  if (!data) fail(400, 'Envie uma imagem PNG, JPEG, GIF ou WebP.');
+  const image = Buffer.from(data[1], 'base64');
+  if (image.length > MAX_EMOJI_BYTES) fail(400, 'O arquivo do emoji precisa ter no máximo 256 KB.');
+  const type = sniffImage(image);
+  if (!type) fail(400, 'Envie uma imagem PNG, JPEG, GIF ou WebP.');
+  const animated = type === 'image/gif';
+  if (q.emojisOf.all(guild.id).filter((e) => !!e.animated === animated).length >= MAX_EMOJIS) {
+    fail(400, `Este servidor já tem ${MAX_EMOJIS} emojis${animated ? ' animados' : ''}, o máximo.`);
+  }
+  const id = snowflake();
+  q.insertEmoji.run(id, guild.id, name, req.user.id, animated ? 1 : 0, type, image);
+  audit(guild.id, req.user.id, AUDIT.EMOJI_CREATE, { target: id, changes: [{ key: 'name', new_value: name }] });
+  broadcastEmojis(guild.id);
+  res.status(201).json(toEmoji(q.emoji.get(id)));
+});
+
+api.patch('/guilds/:guildId/emojis/:emojiId', (req, res) => {
+  const { guild } = loadGuild(req, P.MANAGE_GUILD_EXPRESSIONS);
+  const emoji = loadEmoji(req, guild);
+  const name = emojiName(req.body?.name);
+  if (name !== emoji.name) {
+    db.transaction(() => {
+      q.renameEmoji.run(name, emoji.id);
+      q.renameReactions.run(`${name}:${emoji.id}`, emoji.id);
+    })();
+    audit(guild.id, req.user.id, AUDIT.EMOJI_UPDATE, { target: emoji.id, changes: [{ key: 'name', old_value: emoji.name, new_value: name }] });
+    broadcastEmojis(guild.id);
+  }
+  res.json(toEmoji(q.emoji.get(emoji.id)));
+});
+
+api.delete('/guilds/:guildId/emojis/:emojiId', (req, res) => {
+  const { guild } = loadGuild(req, P.MANAGE_GUILD_EXPRESSIONS);
+  const emoji = loadEmoji(req, guild);
+  q.deleteEmoji.run(emoji.id);
+  audit(guild.id, req.user.id, AUDIT.EMOJI_DELETE, { target: emoji.id, changes: [{ key: 'name', old_value: emoji.name }] });
+  broadcastEmojis(guild.id);
+  res.status(204).end();
+});
+
 // --- convites ---
 
 api.post('/guilds/:guildId/invites', (req, res) => {
@@ -1528,6 +1691,7 @@ function postMessage(channel, author, {
 
   const message = messagePayload(id);
   dispatchToChannel(channel, 'MESSAGE_CREATE', { ...message, guild_id: channel.guild_id });
+  if (type === MSG.DEFAULT || type === MSG.REPLY) scheduleEmbeds(channel, id);
 
   // Falar numa conversa: conta a mensagem, põe o autor como participante e desarquiva. O
   // THREAD_UPDATE vai depois do MESSAGE_CREATE (o cliente soma a mensagem ao recebê-la).
@@ -1538,6 +1702,25 @@ function postMessage(channel, author, {
     if (joined || channel.archived) syncChannels(channel.guild_id, [channel.id]);
   }
   return message;
+}
+
+const SUPPRESS_EMBEDS = 1 << 2; // "Remover prévias", como no Discord
+
+function scheduleEmbeds(channel, messageId) {
+  if (!previewsEnabled) return;
+  const row = q.message.get(messageId);
+  if (!row || row.flags & SUPPRESS_EMBEDS) return;
+  const links = linkTargets(row.content);
+  if (!links.length) return;
+  Promise.all(links.map(unfurl)).then((found) => {
+    const current = q.message.get(messageId);
+    if (!current || current.content !== row.content || current.flags & SUPPRESS_EMBEDS) return;
+    const embeds = found.filter(Boolean);
+    const json = embeds.length ? JSON.stringify(embeds) : null;
+    if (json === (current.embeds ?? null)) return;
+    q.setEmbeds.run(json, current.flags, messageId);
+    dispatchMessageUpdate(channel, messageId);
+  }, (e) => console.error(e));
 }
 
 // Em servidor, fixar exige Gerenciar mensagens; em DM e grupo, qualquer participante pode.
@@ -1575,6 +1758,9 @@ api.post('/channels/:channelId/messages', (req, res) => {
   const content = String(req.body?.content ?? '').trim();
   if (!canSendIn(req, channel)) fail(403, 'Você não tem permissão para fazer isso.');
   if (isBlockedDm(req, channel)) fail(403, 'Sua mensagem não pôde ser entregue. Isso acontece quando um dos dois bloqueou o outro.');
+  if (channel.type === CHANNEL_DM && dmRecipientIds(channel.id).some((id) => q.userById.get(id)?.deleted)) {
+    fail(403, 'Esta conta foi excluída: não dá para enviar mensagens a ela.');
+  }
   if (channel.type === CHANNEL_THREAD && channel.locked && !canManageThreads(channelPermissionsOf(channel, req.user.id))) {
     fail(403, 'Esta conversa está bloqueada. Só quem gerencia mensagens pode falar nela.');
   }
@@ -1604,14 +1790,39 @@ api.post('/channels/:channelId/messages', (req, res) => {
 api.patch('/channels/:channelId/messages/:messageId', (req, res) => {
   const channel = loadMessageChannel(req);
   const message = loadMessage(req, channel);
-  if (message.author_id !== req.user.id || !isUserMessage(message)) fail(403, 'Você só pode editar suas próprias mensagens.');
-  const content = String(req.body?.content ?? '').trim();
-  const hasAttachments = q.attachmentsOfMessage.all(message.id).length > 0;
-  if (content.length > 2000 || (!content && !hasAttachments)) fail(400, 'A mensagem precisa ter de 1 a 2000 caracteres.');
+  const own = message.author_id === req.user.id;
+  const body = req.body ?? {};
+  if (!isUserMessage(message)) fail(403, 'Você só pode editar suas próprias mensagens.');
 
-  if (content !== message.content) {
-    q.editMessage.run(content, new Date().toISOString(), message.id);
-    dispatchMessageUpdate(channel, message.id);
+  // flags: só "Remover prévias" (autor, ou quem gerencia mensagens no servidor).
+  if (body.flags !== undefined) {
+    if (!own && !(channel.guild_id && canManageMessages(req, channel))) fail(403, 'Você não tem permissão para fazer isso.');
+    const suppress = (Number(body.flags) & SUPPRESS_EMBEDS) !== 0;
+    const flags = suppress ? message.flags | SUPPRESS_EMBEDS : message.flags & ~SUPPRESS_EMBEDS;
+    if (flags !== message.flags) {
+      q.setEmbeds.run(null, flags, message.id);
+      dispatchMessageUpdate(channel, message.id);
+      if (!suppress) scheduleEmbeds(channel, message.id);
+    }
+  }
+
+  if (body.content !== undefined) {
+    if (!own) fail(403, 'Você só pode editar suas próprias mensagens.');
+    const content = String(body.content ?? '').trim();
+    const hasAttachments = q.attachmentsOfMessage.all(message.id).length > 0;
+    if (content.length > 2000 || (!content && !hasAttachments)) fail(400, 'A mensagem precisa ter de 1 a 2000 caracteres.');
+
+    if (content !== message.content) {
+      // As prévias de links que saíram do texto somem já; as novas chegam depois.
+      const links = linkTargets(content);
+      const kept = (message.embeds ? JSON.parse(message.embeds) : []).filter((e) => links.includes(e.url));
+      db.transaction(() => {
+        q.editMessage.run(content, new Date().toISOString(), message.id);
+        q.setEmbeds.run(kept.length ? JSON.stringify(kept) : null, message.flags, message.id);
+      })();
+      dispatchMessageUpdate(channel, message.id);
+      scheduleEmbeds(channel, message.id);
+    }
   }
   res.json(messagePayload(message.id));
 });
@@ -1689,16 +1900,28 @@ api.delete('/channels/:channelId/pins/:messageId', (req, res) => {
 
 // --- reações ---
 
-function loadReaction(req) {
+// Emoji personalizado na reação: "nome:id", como na API do Discord.
+const CUSTOM_REACTION = /^(\w{2,32}):(\d{17,20})$/;
+
+function loadReaction(req, { adding = false } = {}) {
   const channel = loadMessageChannel(req);
   const message = loadMessage(req, channel);
-  const emoji = req.params.emoji;
-  if (emoji.length > 32 || !EMOJI.test(emoji)) fail(400, 'Emoji inválido.');
+  let emoji = req.params.emoji;
+  const custom = emoji.match(CUSTOM_REACTION);
+  if (custom) {
+    // Usa o nome atual. Para reagir de novo é preciso estar no servidor do emoji; tirar uma
+    // reação vale mesmo se o emoji já foi excluído.
+    const row = q.emoji.get(custom[2]);
+    if (row) emoji = `${row.name}:${row.id}`;
+    if (adding && (!row || !q.member.get(row.guild_id, req.user.id))) fail(400, 'Emoji desconhecido.');
+  } else if (emoji.length > 32 || !EMOJI.test(emoji)) {
+    fail(400, 'Emoji inválido.');
+  }
   return { channel, message, emoji };
 }
 
 api.put('/channels/:channelId/messages/:messageId/reactions/:emoji/@me', (req, res) => {
-  const { channel, message, emoji } = loadReaction(req);
+  const { channel, message, emoji } = loadReaction(req, { adding: true });
   const known = loadMessages([q.messageWithAuthor.get(message.id)])[0].reactions;
   // Sem "Adicionar reações" ainda dá para somar-se a uma reação que já existe, como no Discord.
   if (!known.some((r) => r.emoji === emoji) && !can(req, channel, P.ADD_REACTIONS)) fail(403, 'Você não tem permissão para adicionar reações.');

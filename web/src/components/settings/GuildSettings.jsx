@@ -2,12 +2,13 @@ import { ArrowDown, ArrowLeft, ArrowUp, EllipsisVertical, Image as ImageIcon, Pl
 import { useEffect, useState } from 'react';
 import { api } from '../../lib/api.js';
 import { confirmDialog, openMenu, openModal, openPopout, showError } from '../../lib/dialogs.js';
-import { pickImage } from '../../lib/image.js';
+import { emojiImage, emojiNameFrom, pickImage } from '../../lib/image.js';
 import { P, PERMISSION_GROUPS, has, memberColor, permissionsFor, rankOf, sortedRoles } from '../../lib/permissions.js';
 import { TEXT, sidebarOrder } from '../../lib/channels.js';
 import { closeLayer, memberName, openLayer, useStore } from '../../lib/store.js';
 import { displayName, formatShortDate } from '../../lib/util.js';
 import Avatar from '../Avatar.jsx';
+import { CustomEmoji } from '../Emoji.jsx';
 import { BanModal, DeleteGuildModal, NicknameModal } from '../modals.jsx';
 import AuditLog from './AuditLog.jsx';
 import SettingsLayout, { SaveBar, Toggle, ToggleRow, isDirty } from './SettingsLayout.jsx';
@@ -34,6 +35,7 @@ export default function GuildSettings({ guildId, section = 'overview' }) {
     { header: guild.name },
     has(perms, P.MANAGE_GUILD) && { id: 'overview', label: 'Visão geral' },
     has(perms, P.MANAGE_ROLES) && { id: 'roles', label: 'Cargos' },
+    has(perms, P.MANAGE_GUILD_EXPRESSIONS) && { id: 'emoji', label: 'Emoji' },
     { separator: true },
     has(perms, P.VIEW_AUDIT_LOG) && { header: 'Moderação' },
     has(perms, P.VIEW_AUDIT_LOG) && { id: 'audit-log', label: 'Registro de auditoria' },
@@ -47,7 +49,7 @@ export default function GuildSettings({ guildId, section = 'overview' }) {
   ];
   const allowed = items.filter((i) => i && i.id && !i.onClick).map((i) => i.id);
   const current = allowed.includes(section) ? section : allowed[0];
-  const Page = { overview: Overview, roles: Roles, 'audit-log': AuditLog, members: Members, invites: Invites, bans: Bans }[current];
+  const Page = { overview: Overview, roles: Roles, emoji: Emojis, 'audit-log': AuditLog, members: Members, invites: Invites, bans: Bans }[current];
 
   return (
     <SettingsLayout items={items} current={current} onSelect={go} onClose={closeLayer}>
@@ -500,6 +502,142 @@ function Members({ guild, perms }) {
           );
         })}
       </div>
+    </>
+  );
+}
+
+// --- Emoji ---
+
+const MAX_EMOJIS = 50; // estáticos e, à parte, animados (mesmo limite do servidor)
+const EMOJI_NAME = /^\w{2,32}$/;
+
+// Nome editável na própria linha: salva ao sair do campo ou com Enter; Esc desfaz.
+function EmojiNameInput({ guild, emoji }) {
+  const [value, setValue] = useState(emoji.name);
+  useEffect(() => setValue(emoji.name), [emoji.name]);
+  const save = () => {
+    const name = value.trim();
+    if (name === emoji.name) return;
+    if (!EMOJI_NAME.test(name)) {
+      setValue(emoji.name);
+      return showError('O nome do emoji precisa ter de 2 a 32 caracteres, só com letras, números e _.');
+    }
+    call(api(`/guilds/${guild.id}/emojis/${emoji.id}`, { method: 'PATCH', body: { name } }).catch((e) => {
+      setValue(emoji.name);
+      throw e;
+    }));
+  };
+  return (
+    <input
+      className="emoji-name-input"
+      value={value}
+      maxLength={32}
+      aria-label="Nome do emoji"
+      onChange={(e) => setValue(e.target.value.replace(/[^\w]/g, '_'))}
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          setValue(emoji.name);
+        }
+      }}
+    />
+  );
+}
+
+function Emojis({ guild }) {
+  const emojis = guild.emojis ?? [];
+  // Quem enviou cada emoji vem da API; a lista em si acompanha o store (GUILD_EMOJIS_UPDATE).
+  const [uploaders, setUploaders] = useState({});
+  const [uploading, setUploading] = useState(0);
+  useEffect(() => {
+    api(`/guilds/${guild.id}/emojis`).then(
+      (list) => setUploaders(Object.fromEntries(list.map((e) => [e.id, e.user]))),
+      () => {},
+    );
+  }, [guild.id, emojis.length]);
+
+  const upload = () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.accept = 'image/png,image/jpeg,image/gif,image/webp';
+    input.onchange = async () => {
+      const files = [...input.files];
+      setUploading((n) => n + files.length);
+      for (const file of files) {
+        try {
+          const image = await emojiImage(file);
+          await api(`/guilds/${guild.id}/emojis`, { method: 'POST', body: { name: emojiNameFrom(file.name), image } });
+        } catch (e) {
+          showError(e.message);
+        } finally {
+          setUploading((n) => n - 1);
+        }
+      }
+    };
+    input.click();
+  };
+
+  const remove = async (emoji) => {
+    const ok = await confirmDialog({
+      title: `Excluir :${emoji.name}:`,
+      body: 'O emoji some do seletor e as mensagens antigas passam a mostrar só o nome dele.',
+      confirmLabel: 'Excluir',
+      danger: true,
+    });
+    if (ok) call(api(`/guilds/${guild.id}/emojis/${emoji.id}`, { method: 'DELETE' }));
+  };
+
+  const groups = [
+    { title: 'Emoji', list: emojis.filter((e) => !e.animated) },
+    { title: 'Emoji animado', list: emojis.filter((e) => e.animated) },
+  ];
+
+  return (
+    <>
+      <h2 className="page-title">Emoji</h2>
+      <p className="muted">
+        Adicione até {MAX_EMOJIS} emojis personalizados que todos neste servidor podem usar, e mais {MAX_EMOJIS} animados (GIF).
+        Para usar, escreva <b>:nome:</b> na mensagem ou escolha no seletor de emoji.
+      </p>
+      <div className="emoji-requirements">
+        <h3>Requisitos de envio</h3>
+        <ul>
+          <li>Tipo de arquivo: PNG, JPEG, GIF ou WebP</li>
+          <li>Tamanho máximo: 256 KB</li>
+          <li>Dimensões recomendadas: 128 × 128 (imagens maiores são reduzidas; GIF vai como está)</li>
+          <li>Nome: pelo menos 2 caracteres, só letras, números e _</li>
+        </ul>
+      </div>
+      <button className="button brand" onClick={upload} disabled={uploading > 0}>
+        <Upload size={16} /> {uploading > 0 ? 'Enviando…' : 'Enviar emoji'}
+      </button>
+      {groups.map(({ title, list }) => (
+        <div key={title} className="table">
+          <div className="table-head emoji-grid-row">
+            <span>{title} — {MAX_EMOJIS - list.length} {MAX_EMOJIS - list.length === 1 ? 'vaga disponível' : 'vagas disponíveis'}</span>
+            <span>Nome</span>
+            <span>Enviado por</span>
+            <span />
+          </div>
+          {list.map((e) => {
+            const user = uploaders[e.id];
+            return (
+              <div key={e.id} className="table-row emoji-grid-row">
+                <span><CustomEmoji id={e.id} name={e.name} className="emoji-settings-image" /></span>
+                <EmojiNameInput guild={guild} emoji={e} />
+                <span className="member-cell">{user && <><Avatar user={user} size={24} /><span>{displayName(user)}</span></>}</span>
+                <span>
+                  <button className="icon-button danger" aria-label={`Excluir :${e.name}:`} title="Excluir" onClick={() => remove(e)}><X size={16} /></button>
+                </span>
+              </div>
+            );
+          })}
+          {list.length === 0 && <div className="table-empty">Nenhum {title === 'Emoji' ? 'emoji' : 'emoji animado'} ainda.</div>}
+        </div>
+      ))}
     </>
   );
 }

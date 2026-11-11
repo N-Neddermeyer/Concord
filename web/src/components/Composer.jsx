@@ -2,7 +2,7 @@ import { Eye, EyeOff, Hash, Paperclip, Pencil, PlusCircle, Smile, Trash2 } from 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { confirmDialog, openMenu, openModal, openPopout, showError } from '../lib/dialogs.js';
-import { rememberEmoji, searchEmoji } from '../lib/emoji.js';
+import { availableEmojis, emojiKey, encodeEmojis, parseCustom, rememberEmoji, searchEmoji } from '../lib/emoji.js';
 import { isUserMessage } from '../lib/messages.js';
 import { dispatch, getState, useStore } from '../lib/store.js';
 import { notifyTyping, resetTyping } from '../lib/typing.js';
@@ -10,6 +10,7 @@ import { MAX_FILES, MAX_FILE_SIZE, releasePending, toPending, uploadFiles } from
 import { displayName } from '../lib/util.js';
 import { fileIcon } from './Attachments.jsx';
 import Avatar from './Avatar.jsx';
+import { CustomEmoji } from './Emoji.jsx';
 import EmojiPicker from './EmojiPicker.jsx';
 import { Modal } from './Modal.jsx';
 
@@ -32,6 +33,8 @@ function useSuggestions(trigger, channel) {
   const members = useStore((s) => (channel.guild_id ? s.members[channel.guild_id] : null));
   const channels = useStore((s) => s.channels);
   const me = useStore((s) => s.user);
+  const guilds = useStore((s) => s.guilds);
+  const guildPositions = useStore((s) => s.guildPositions);
 
   return useMemo(() => {
     if (!trigger) return null;
@@ -69,11 +72,17 @@ function useSuggestions(trigger, channel) {
         .map((c) => ({ key: c.id, insert: `#${c.name} `, channel: c }));
       return { title: 'Canais de texto', items };
     }
-    const items = searchEmoji(query).slice(0, MAX_SUGGESTIONS).map(([emoji, keywords]) => ({
-      key: emoji, insert: `${emoji} `, emoji, name: keywords.split(' ').find((w) => w.startsWith(query)) ?? keywords.split(' ')[0],
+    // Personalizados primeiro (os do servidor atual na frente); entram como :nome: e viram
+    // <:nome:id> no envio.
+    const custom = availableEmojis({ guilds, guildPositions }, channel.guild_id)
+      .filter((e) => e.name.toLowerCase().includes(query))
+      .sort((a, b) => Number(!a.name.toLowerCase().startsWith(query)) - Number(!b.name.toLowerCase().startsWith(query)))
+      .map((e) => ({ key: e.id, insert: `:${e.name}: `, custom: e, name: e.name, remember: emojiKey(e) }));
+    const standard = searchEmoji(query).map(([emoji, keywords]) => ({
+      key: emoji, insert: `${emoji} `, emoji, remember: emoji, name: keywords.split(' ').find((w) => w.startsWith(query)) ?? keywords.split(' ')[0],
     }));
-    return { title: <>Emoji correspondentes <b>:{query}</b></>, items };
-  }, [trigger, channel, users, members, channels, me]);
+    return { title: <>Emoji correspondentes <b>:{query}</b></>, items: [...custom, ...standard].slice(0, MAX_SUGGESTIONS) };
+  }, [trigger, channel, users, members, channels, me, guilds, guildPositions]);
 }
 
 function Suggestions({ list, selected, onHover, onPick }) {
@@ -104,6 +113,13 @@ function Suggestions({ list, selected, onHover, onPick }) {
             <>
               <Hash size={20} className="autocomplete-icon" />
               <span className="autocomplete-name">{item.channel.name}</span>
+            </>
+          )}
+          {item.custom && (
+            <>
+              <span className="autocomplete-emoji"><CustomEmoji id={item.custom.id} name={item.custom.name} /></span>
+              <span className="autocomplete-name">:{item.name}:</span>
+              <span className="autocomplete-hint">{getState().guilds[item.custom.guild_id]?.name}</span>
             </>
           )}
           {item.emoji && (
@@ -244,7 +260,7 @@ export default function Composer({
   };
 
   const send = async ({ only } = {}) => {
-    const content = only ? '' : draft.trim();
+    const content = only ? '' : encodeEmojis(draft.trim(), availableEmojis(getState(), channel.guild_id));
     const attached = only ?? files;
     if (!content && !attached.length) return;
     if (cooldown > 0) return; // modo lento: espera o contador zerar
@@ -308,7 +324,7 @@ export default function Composer({
     const before = draft.slice(0, trigger.start);
     const after = draft.slice(trigger.end).replace(/^ /, '');
     const next = before + item.insert + after;
-    if (item.emoji) rememberEmoji(item.emoji);
+    if (item.remember) rememberEmoji(item.remember);
     setDraft(next);
     const pos = before.length + item.insert.length;
     requestAnimationFrame(() => {
@@ -386,7 +402,14 @@ export default function Composer({
   const openEmoji = () =>
     openPopout({
       Component: EmojiPicker,
-      props: { onPick: (emoji) => { rememberEmoji(emoji); insertAtCaret(emoji); } },
+      props: {
+        guildId: channel.guild_id,
+        onPick: (emoji) => {
+          rememberEmoji(emoji);
+          const custom = parseCustom(emoji);
+          insertAtCaret(custom ? `:${custom.name}:` : emoji);
+        },
+      },
       rect: emojiButton.current.getBoundingClientRect(),
       side: 'above-end',
     });

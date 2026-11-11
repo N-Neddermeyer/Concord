@@ -275,6 +275,33 @@ const migrations = [
       CREATE INDEX thread_members_by_user ON thread_members(user_id);
     `);
   },
+  // 7: emojis personalizados do servidor (a imagem fica no próprio banco, então some junto com
+  // o servidor) e prévias de links (embeds) das mensagens, com o flag de "sem prévias".
+  () => {
+    db.exec(`
+      CREATE TABLE emojis (
+        id           TEXT PRIMARY KEY,
+        guild_id     TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+        name         TEXT NOT NULL,
+        user_id      TEXT NOT NULL REFERENCES users(id),
+        animated     INTEGER NOT NULL DEFAULT 0,
+        content_type TEXT NOT NULL,
+        image        BLOB NOT NULL
+      );
+      CREATE INDEX emojis_by_guild ON emojis(guild_id);
+      ALTER TABLE messages ADD COLUMN embeds TEXT;
+      ALTER TABLE messages ADD COLUMN flags INTEGER NOT NULL DEFAULT 0;
+    `);
+  },
+  // 8: pastas de servidores na barra (guild_folders das configurações) e contas desativadas
+  // (voltam ao entrar de novo) ou excluídas (a linha fica, anônima, para as mensagens antigas).
+  () => {
+    db.exec(`
+      ALTER TABLE users ADD COLUMN guild_folders TEXT;
+      ALTER TABLE users ADD COLUMN disabled_at TEXT;
+      ALTER TABLE users ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+    `);
+  },
 ];
 
 // Mudanças de esquema rodam com as chaves estrangeiras desligadas (exigência do SQLite
@@ -336,6 +363,16 @@ export const q = {
     WHERE id = ?`),
   setStatus: db.prepare('UPDATE users SET status = ? WHERE id = ?'),
   setGuildPositions: db.prepare('UPDATE users SET guild_positions = ? WHERE id = ?'),
+  setGuildFolders: db.prepare('UPDATE users SET guild_folders = ? WHERE id = ?'),
+  setDisabled: db.prepare('UPDATE users SET disabled_at = ?, token = ? WHERE id = ?'),
+  anonymizeUser: db.prepare(`
+    UPDATE users SET username = ?, password_hash = ?, token = ?, global_name = ?, avatar = NULL, banner_color = NULL,
+      bio = '', custom_status = NULL, status = 'online', guild_positions = NULL, guild_folders = NULL,
+      disabled_at = NULL, deleted = 1
+    WHERE id = ?`),
+  ownedGuilds: db.prepare('SELECT id, name FROM guilds WHERE owner_id = ?'),
+  deleteNotesOf: db.prepare('DELETE FROM user_notes WHERE user_id = ?1 OR target_id = ?1'),
+  relatedRelationships: db.prepare('SELECT user_id, target_id FROM relationships WHERE user_id = ?1 OR target_id = ?1'),
   setCustomStatus: db.prepare('UPDATE users SET custom_status = ? WHERE id = ?'),
   withCustomStatus: db.prepare('SELECT id, custom_status FROM users WHERE custom_status IS NOT NULL'),
 
@@ -492,6 +529,7 @@ export const q = {
     INSERT INTO messages (id, channel_id, author_id, content, type, reference_id, reply_ping, meta, mention_everyone)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   editMessage: db.prepare('UPDATE messages SET content = ?, edited_at = ? WHERE id = ?'),
+  setEmbeds: db.prepare('UPDATE messages SET embeds = ?, flags = ? WHERE id = ?'),
   setPinned: db.prepare('UPDATE messages SET pinned_at = ? WHERE id = ?'),
   pinsOf: db.prepare(`
     SELECT m.*, ${AUTHOR_COLUMNS} FROM messages m JOIN users u ON u.id = m.author_id
@@ -530,6 +568,15 @@ export const q = {
       ),
   },
 
+  emojisOf: db.prepare('SELECT id, guild_id, name, user_id, animated FROM emojis WHERE guild_id = ? ORDER BY id'),
+  emoji: db.prepare('SELECT id, guild_id, name, user_id, animated FROM emojis WHERE id = ?'),
+  emojiImage: db.prepare('SELECT content_type, image FROM emojis WHERE id = ?'),
+  insertEmoji: db.prepare('INSERT INTO emojis (id, guild_id, name, user_id, animated, content_type, image) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+  renameEmoji: db.prepare('UPDATE emojis SET name = ? WHERE id = ?'),
+  deleteEmoji: db.prepare('DELETE FROM emojis WHERE id = ?'),
+  // Reações guardam "nome:id"; renomear o emoji atualiza as que já existem.
+  renameReactions: db.prepare("UPDATE reactions SET emoji = ? WHERE emoji LIKE '%:' || ?"),
+
   ban: db.prepare('SELECT * FROM bans WHERE guild_id = ? AND user_id = ?'),
   bansOf: db.prepare(`
     SELECT b.user_id, b.reason, b.created_at, ${AUTHOR_COLUMNS} FROM bans b
@@ -552,6 +599,9 @@ export const publicUser = (u, id = u.id) => ({
 // O próprio usuário também vê a preferência de status.
 export const privateUser = (u) => ({ ...publicUser(u), status: u.status });
 
+// Pastas da barra de servidores: [{ id, name, color, guild_ids }], como guild_folders no Discord.
+export const guildFoldersOf = (u) => JSON.parse(u.guild_folders ?? '[]');
+
 // Formato de mensagem enviado ao cliente (linha de `messages` com as colunas do autor).
 export function toMessage(m) {
   const message = {
@@ -573,7 +623,9 @@ export function toMessage(m) {
   }
   if (m.meta) message.meta = JSON.parse(m.meta);
   message.mention_everyone = !!m.mention_everyone;
+  message.flags = m.flags ?? 0;
   message.attachments = [];
+  message.embeds = m.embeds ? JSON.parse(m.embeds) : [];
   return message;
 }
 
@@ -588,6 +640,9 @@ export const toAttachment = (a) => ({
   width: a.width ?? null,
   height: a.height ?? null,
 });
+
+// Emoji personalizado no formato do Discord (a imagem sai em /emojis/:id).
+export const toEmoji = (e) => ({ id: e.id, name: e.name, animated: !!e.animated, user_id: e.user_id });
 
 export const toOverwrite = (o) => ({ id: o.target_id, type: o.type, allow: o.allow, deny: o.deny });
 

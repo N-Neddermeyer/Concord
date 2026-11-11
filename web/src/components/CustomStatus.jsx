@@ -47,7 +47,7 @@ export function CustomStatusModal({ close }) {
 
   const pickEmoji = (e) => openPopout({
     Component: EmojiPicker,
-    props: { onPick: setEmoji },
+    props: { onPick: setEmoji, custom: false }, // o status guarda só emojis padrão
     rect: e.currentTarget.getBoundingClientRect(),
     side: 'below',
   });

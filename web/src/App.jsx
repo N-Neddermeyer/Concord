@@ -67,6 +67,7 @@ export default function App() {
             setAuthToken(value);
           }}
         />
+        <DialogHost />
       </div>
     );
   }

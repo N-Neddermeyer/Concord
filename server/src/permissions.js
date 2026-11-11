@@ -17,6 +17,7 @@ export const P = {
   CHANGE_NICKNAME: 1 << 26,
   MANAGE_NICKNAMES: 1 << 27,
   MANAGE_ROLES: 1 << 28,
+  MANAGE_GUILD_EXPRESSIONS: 1 << 30, // emojis personalizados
 };
 
 export const ALL_PERMISSIONS = Object.values(P).reduce((a, b) => a | b, 0);

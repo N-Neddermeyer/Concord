@@ -2,15 +2,17 @@ import { useState } from 'react';
 import { parseMessageLink } from '../lib/messages.js';
 import { HOME, jumpToMessage } from '../lib/store.js';
 import { displayName } from '../lib/util.js';
+import { CustomEmoji } from './Emoji.jsx';
 
 // Markdown do Discord: **negrito**, *itálico* / _itálico_, __sublinhado__, ~~riscado~~, ||spoiler||,
 // `código`, ```bloco```, > citação, >>> citação até o fim, # títulos, -# subtexto, listas,
-// [texto](link), <link> e \escape. Mesma precedência das regras do simple-markdown do Discord.
+// [texto](link), <link>, <:emoji:id> e \escape. Mesma precedência das regras do simple-markdown do Discord.
 
 const INLINE = [
   ['escape', /^\\([^0-9A-Za-z\s])/],
   ['code', /^(`+)([\s\S]*?[^`])\1(?!`)/],
   ['spoiler', /^\|\|([\s\S]+?)\|\|/],
+  ['customEmoji', /^<a?:(\w{2,32}):(\d{17,20})>/],
   ['autolink', /^<(https?:\/\/[^\s>]+)>/],
   ['link', /^\[([^[\]]+)\]\(<?(https?:\/\/[^\s)>]+)>?\)/],
   ['url', /^https?:\/\/[^\s<]+[^<.,:;"')\]\s]/],
@@ -92,6 +94,8 @@ function renderInline(type, m, ctx, key) {
       return <code key={key} className="inline-code">{m[2].trim() ? m[2].replace(/^ (.*) $/s, '$1') : m[2]}</code>;
     case 'spoiler':
       return <Spoiler key={key}>{inline(m[1], ctx)}</Spoiler>;
+    case 'customEmoji':
+      return <CustomEmoji key={key} name={m[1]} id={m[2]} />;
     case 'autolink':
     case 'url':
       return ctx.plain ? <span key={key} className="md-link">{m[1] ?? m[0]}</span> : <Link key={key} href={m[1] ?? m[0]}>{m[1] ?? m[0]}</Link>;
@@ -224,11 +228,14 @@ function List({ items, ctx, level = 0 }) {
   );
 }
 
-// Mensagem só com emojis (até 27): emojis grandes, como no Discord.
+// Mensagem só com emojis (até 27, padrão ou personalizados): emojis grandes, como no Discord.
 const ONLY_EMOJI = /^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|‍|️|\s)+$/u;
+const CUSTOM = /<a?:\w{2,32}:\d{17,20}>/g;
 export function isJumbo(text) {
-  if (!ONLY_EMOJI.test(text)) return false;
-  const count = [...new Intl.Segmenter('pt-BR', { granularity: 'grapheme' }).segment(text)].filter((s) => s.segment.trim()).length;
+  const custom = text.match(CUSTOM)?.length ?? 0;
+  const rest = text.replace(CUSTOM, '');
+  if (rest.trim() && !ONLY_EMOJI.test(rest)) return false;
+  const count = custom + [...new Intl.Segmenter('pt-BR', { granularity: 'grapheme' }).segment(rest)].filter((s) => s.segment.trim()).length;
   return count > 0 && count <= 27;
 }
 

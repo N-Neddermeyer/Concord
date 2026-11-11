@@ -16,7 +16,7 @@ import { openMemberMenu } from './MemberList.jsx';
 import { CreateCategoryModal, CreateChannelModal, InviteModal, NicknameModal } from './modals.jsx';
 import { SidebarThreads, threadMenuItems } from './Threads.jsx';
 
-const SETTINGS_PERMS = P.MANAGE_GUILD | P.MANAGE_ROLES | P.KICK_MEMBERS | P.BAN_MEMBERS | P.VIEW_AUDIT_LOG;
+const SETTINGS_PERMS = P.MANAGE_GUILD | P.MANAGE_ROLES | P.KICK_MEMBERS | P.BAN_MEMBERS | P.VIEW_AUDIT_LOG | P.MANAGE_GUILD_EXPRESSIONS;
 
 // Ícone do canal como no Discord: # ou alto-falante, com cadeado (privado) ou alerta (NSFW).
 export function ChannelIcon({ channel, size = 20, className = 'channel-icon' }) {

@@ -1,6 +1,6 @@
 import { api } from './api.js';
 import { confirmDialog, showError } from './dialogs.js';
-import { rememberEmoji } from './emoji.js';
+import { rememberEmoji, sameEmoji } from './emoji.js';
 import { dispatch, getState } from './store.js';
 
 // Ações sobre mensagens usadas pela barra de ações, pelo menu de 3 pontos e pelo clique direito.
@@ -12,12 +12,23 @@ export const isUserMessage = (m) => m.type === 0 || m.type === 19;
 
 export function toggleReaction(message, emoji) {
   const me = getState().user.id;
-  const mine = message.reactions?.find((r) => r.emoji === emoji)?.user_ids.includes(me);
+  const mine = message.reactions?.find((r) => sameEmoji(r.emoji, emoji))?.user_ids.includes(me);
   if (!mine) rememberEmoji(emoji);
   return call(api(`${path(message)}/reactions/${encodeURIComponent(emoji)}/@me`, { method: mine ? 'DELETE' : 'PUT' }));
 }
 
 export const editMessage = (message, content) => api(path(message), { method: 'PATCH', body: { content } });
+
+// "Remover prévias": tira as prévias de links da mensagem (flag SUPPRESS_EMBEDS do Discord).
+export async function suppressEmbeds(message) {
+  const ok = await confirmDialog({
+    title: 'Remover prévias',
+    body: 'Tem certeza de que deseja remover todas as prévias de links desta mensagem? Elas não voltam, a não ser que a mensagem seja editada.',
+    confirmLabel: 'Remover prévias',
+    danger: true,
+  });
+  if (ok) await call(api(path(message), { method: 'PATCH', body: { flags: (message.flags ?? 0) | 4 } }));
+}
 
 export async function deleteMessage(message, skipConfirm = false) {
   if (!skipConfirm) {

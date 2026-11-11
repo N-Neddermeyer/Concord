@@ -10,7 +10,7 @@ import { closeLayer, openLayer, useStore } from '../../lib/store.js';
 import { displayName } from '../../lib/util.js';
 import { cameraConstraints, levelOf, micConstraints } from '../../lib/voice.js';
 import Avatar from '../Avatar.jsx';
-import { ChangePasswordModal, ChangeUsernameModal } from '../modals.jsx';
+import { ChangePasswordModal, ChangeUsernameModal, LeaveAccountModal } from '../modals.jsx';
 import { ProfileCard } from '../UserPopout.jsx';
 import { VideoTrack } from '../VideoCall.jsx';
 import SettingsLayout, { SaveBar, ToggleRow, isDirty } from './SettingsLayout.jsx';
@@ -40,7 +40,7 @@ export default function UserSettings({ section = 'account', onLogout, onToken })
   const Page = { account: Account, profiles: Profiles, appearance: Appearance, voice: VoiceSettings, notifications: Notifications, keybinds: Keybinds }[section] ?? Account;
   return (
     <SettingsLayout items={items} current={section} onSelect={(id) => openLayer({ type: 'user', section: id })} onClose={closeLayer}>
-      <Page onToken={onToken} />
+      <Page onToken={onToken} onLogout={onLogout} />
     </SettingsLayout>
   );
 }
@@ -61,8 +61,12 @@ function AppInfo() {
 
 // --- Minha conta ---
 
-function Account({ onToken }) {
+function Account({ onToken, onLogout }) {
   const me = useStore((s) => s.user);
+  const ownsGuild = useStore((s) => Object.values(s.guilds).some((g) => g.owner_id === s.user.id));
+  const leave = async (mode) => {
+    if (await openModal(LeaveAccountModal, { mode })) onLogout();
+  };
   return (
     <>
       <h2 className="page-title">Minha conta</h2>
@@ -95,6 +99,18 @@ function Account({ onToken }) {
       <h3 className="section-heading">Senha e autenticação</h3>
       <button className="button brand" onClick={() => openModal(ChangePasswordModal, { onToken })}>Mudar senha</button>
       <p className="muted small">Ao trocar a senha, as outras sessões abertas precisarão entrar de novo.</p>
+
+      <div className="divider" />
+      <h3 className="section-heading">Remoção de conta</h3>
+      <p className="muted small">
+        Desativar a conta faz você sair de todas as sessões e aparecer offline; dá para reativá-la quando quiser, entrando de novo.
+        Excluir a conta é permanente.
+        {ownsGuild && ' Antes, exclua os servidores de que você é dono.'}
+      </p>
+      <div className="button-row">
+        <button className="button danger" onClick={() => leave('disable')}>Desativar conta</button>
+        <button className="button danger outline" onClick={() => leave('delete')}>Excluir conta</button>
+      </div>
     </>
   );
 }

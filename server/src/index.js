@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ATTACHMENTS_DIR, q } from './db.js';
+import { mediaProxy } from './embeds.js';
 import { attachGateway } from './gateway.js';
 import { api } from './rest.js';
 
@@ -36,6 +37,22 @@ app.get('/attachments/:key/:filename', (req, res) => {
     if (err && !res.headersSent) res.status(404).end();
   });
 });
+
+// Imagens dos emojis personalizados (públicas, como no CDN do Discord: o id basta).
+app.get('/emojis/:file', (req, res) => {
+  const row = q.emojiImage.get(req.params.file.replace(/\.\w+$/, ''));
+  if (!row) return res.status(404).end();
+  res.set({
+    'Content-Type': row.content_type,
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cache-Control': 'public, max-age=86400',
+  });
+  res.end(Buffer.from(row.image));
+});
+
+// Imagens das prévias de links, repassadas pelo servidor (server/src/embeds.js).
+app.get('/embed-media', mediaProxy);
 
 // Em produção (`npm run build` + `npm start`) o próprio servidor entrega o cliente.
 const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'dist');

@@ -79,3 +79,59 @@ export function rememberEmoji(emoji) {
     // sem armazenamento: só não lembra
   }
 }
+
+// --- emojis personalizados dos servidores ---
+// Na mensagem: <:nome:id> (ou <a:nome:id>, animado). Nas reações e nos recentes: "nome:id".
+
+export const CUSTOM_MARKUP = /<a?:(\w{2,32}):(\d{17,20})>/g;
+const CUSTOM_KEY = /^(\w{2,32}):(\d{17,20})$/;
+
+export const emojiUrl = (id) => `/emojis/${id}`;
+export const emojiKey = (emoji) => `${emoji.name}:${emoji.id}`;
+
+export function parseCustom(key) {
+  const m = CUSTOM_KEY.exec(key ?? '');
+  return m && { name: m[1], id: m[2] };
+}
+
+// Duas reações são a mesma se forem o mesmo emoji (os personalizados pelo id: o nome pode mudar).
+export const sameEmoji = (a, b) => a === b || (!!parseCustom(a) && parseCustom(a)?.id === parseCustom(b)?.id);
+
+// Emojis de todos os servidores do usuário, na ordem da barra, com os do servidor atual primeiro.
+export function availableEmojis(state, guildId) {
+  const ids = Object.keys(state.guilds).sort((a, b) => {
+    const pa = state.guildPositions.indexOf(a);
+    const pb = state.guildPositions.indexOf(b);
+    return (a === guildId ? -1 : 0) - (b === guildId ? -1 : 0) || (pa === -1 ? Infinity : pa) - (pb === -1 ? Infinity : pb);
+  });
+  return ids.flatMap((id) => (state.guilds[id].emojis ?? []).map((e) => ({ ...e, guild_id: id })));
+}
+
+// Recentes que ainda dá para usar (um personalizado some se o emoji foi excluído ou se o usuário
+// saiu do servidor).
+export function usableRecent(emojis) {
+  const ids = new Set(emojis.map((e) => e.id));
+  return recentEmoji().filter((key) => !parseCustom(key) || ids.has(parseCustom(key).id));
+}
+
+const outsideCode = (text, fn) => text.split(/(```[\s\S]*?```|`[^`\n]*`)/).map((part, i) => (i % 2 ? part : fn(part))).join('');
+
+// Compositor -> mensagem: :nome: vira <:nome:id> (fora de código), como faz o cliente do Discord.
+export function encodeEmojis(text, emojis) {
+  const byName = new Map();
+  for (const e of emojis) if (!byName.has(e.name)) byName.set(e.name, e);
+  return outsideCode(text, (part) => part.replace(/<a?:\w{2,32}:\d{17,20}>|:(\w{2,32}):/g, (all, name) => {
+    const e = name && byName.get(name);
+    return e ? `<${e.animated ? 'a' : ''}:${e.name}:${e.id}>` : all;
+  }));
+}
+
+// Mensagem -> editor: <:nome:id> volta a :nome: quando :nome: leva ao mesmo emoji.
+export function decodeEmojis(text, emojis) {
+  const byName = new Map();
+  for (const e of emojis) if (!byName.has(e.name)) byName.set(e.name, e);
+  return text.replace(CUSTOM_MARKUP, (all, name, id) => (byName.get(name)?.id === id ? `:${name}:` : all));
+}
+
+// Texto simples (notificações): <:nome:id> vira :nome:.
+export const plainEmojis = (text) => text.replace(CUSTOM_MARKUP, ':$1:');

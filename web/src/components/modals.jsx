@@ -1,6 +1,7 @@
 import { Check, ChevronRight, Copy, Hash, Lock, Search, Upload, Volume2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.js';
+import { DEFAULT_FOLDER_COLOR, FOLDER_COLORS, folderColor, updateFolder } from '../lib/folders.js';
 import { pickImage } from '../lib/image.js';
 import { OVERWRITE_MEMBER, OVERWRITE_ROLE, P, channelPermissionsFor, has, permissionsFor, sortedRoles } from '../lib/permissions.js';
 import { HOME, REL, dmRecipient, getState, memberName, navigate, privateChannelName, useStore } from '../lib/store.js';
@@ -602,6 +603,54 @@ export function DeleteGuildModal({ close, guild }) {
   );
 }
 
+// --- pastas de servidores ---
+
+export function FolderSettingsModal({ close, folder }) {
+  const guilds = useStore((s) => s.guilds);
+  const guildFolders = useStore((s) => s.guildFolders);
+  const [name, setName] = useState(folder.name ?? '');
+  const [color, setColor] = useState(folder.color ?? DEFAULT_FOLDER_COLOR);
+  const current = guildFolders.find((f) => f.id === folder.id) ?? folder;
+  const placeholder = current.guild_ids.filter((id) => guilds[id]).map((id) => guilds[id].name).join(', ');
+  const save = () => {
+    updateFolder(folder.id, { name: name.trim() || null, color: color === DEFAULT_FOLDER_COLOR ? null : color });
+    close(true);
+  };
+  const hex = (value) => `#${value.toString(16).padStart(6, '0')}`;
+  return (
+    <Modal
+      title="Configurações da pasta"
+      onClose={close}
+      className="small"
+      footer={
+        <>
+          <button className="button link-button" onClick={() => close(false)}>Cancelar</button>
+          <button className="button brand" onClick={save}>Concluído</button>
+        </>
+      }
+    >
+      <label className="field">
+        <span className="field-label">Nome da pasta</span>
+        <input className="input" value={name} maxLength={32} placeholder={placeholder} autoFocus
+          onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
+      </label>
+      <span className="field-label">Cor da pasta</span>
+      <div className="color-grid">
+        <button className={`color-swatch${color === DEFAULT_FOLDER_COLOR ? ' selected' : ''}`} style={{ background: folderColor({ color: null }) }}
+          title="Padrão" aria-label="Cor padrão" onClick={() => setColor(DEFAULT_FOLDER_COLOR)} />
+        <label className="color-swatch custom" style={{ background: [DEFAULT_FOLDER_COLOR, ...FOLDER_COLORS].includes(color) ? undefined : hex(color) }} title="Cor personalizada">
+          <input type="color" value={hex(color)} onChange={(e) => setColor(parseInt(e.target.value.slice(1), 16))} />
+        </label>
+        <div className="color-swatches">
+          {FOLDER_COLORS.map((c) => (
+            <button key={c} className={`color-swatch small${color === c ? ' selected' : ''}`} style={{ background: hex(c) }} aria-label={hex(c)} onClick={() => setColor(c)} />
+          ))}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 // --- conta ---
 
 export function ChangeUsernameModal({ close, user }) {
@@ -632,6 +681,41 @@ export function ChangeUsernameModal({ close, user }) {
         <span className="field-label">Senha atual</span>
         <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && save()} />
+      </label>
+      {error && <p className="error">{error}</p>}
+    </Modal>
+  );
+}
+
+// Desativar ou excluir a conta: pede a senha. O servidor encerra as sessões (o app volta ao login).
+export function LeaveAccountModal({ close, mode }) {
+  const deleting = mode === 'delete';
+  const [password, setPassword] = useState('');
+  const [submit, busy, error] = useSubmit(async () => {
+    await api(`/users/@me/${deleting ? 'delete' : 'disable'}`, { method: 'POST', body: { password } });
+    close(true);
+  });
+  return (
+    <Modal
+      title={deleting ? 'Excluir conta' : 'Desativar conta'}
+      onClose={close}
+      className="small"
+      footer={
+        <>
+          <button className="button link-button" onClick={() => close(false)}>Cancelar</button>
+          <button className="button danger" disabled={busy || !password} onClick={submit}>{deleting ? 'Excluir conta' : 'Desativar conta'}</button>
+        </>
+      }
+    >
+      <div className="warning-box">
+        {deleting
+          ? 'Tem certeza de que deseja excluir sua conta? Você sairá de todos os servidores e grupos, perderá amigos e notas, e não será possível recuperá-la. Suas mensagens continuam, como "Usuário excluído".'
+          : 'Tem certeza de que deseja desativar sua conta? Você sairá de todas as sessões e aparecerá offline. Para reativar, basta entrar de novo.'}
+      </div>
+      <label className="field">
+        <span className="field-label">Senha</span>
+        <input className="input" type="password" value={password} autoFocus autoComplete="current-password"
+          onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && password && submit()} />
       </label>
       {error && <p className="error">{error}</p>}
     </Modal>

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { sameEmoji } from './emoji.js';
 import { compareIds, displayName } from './util.js';
 
 // Store único no estilo Flux: os eventos do gateway (READY, MESSAGE_CREATE…) viram
@@ -16,6 +17,7 @@ const initialState = () => ({
   guilds: {}, // id -> { id, name, icon, banner, owner_id, system_channel_id, system_channel_flags, roles: { id -> role } }
   guildOrder: [],
   guildPositions: [], // ordem escolhida arrastando na barra (guild_positions das configurações)
+  guildFolders: [], // pastas da barra: [{ id, name, color, guild_ids }] (guild_folders das configurações)
   channels: {}, // canais de servidor e DMs
   members: {}, // guildId -> { userId -> { nick, roles, joined_at } }
   presences: {}, // userId -> 'online' | 'idle' | 'dnd' | 'offline'
@@ -41,6 +43,7 @@ const initialState = () => ({
   closedDms: {}, // channelId -> true (DM fechada na lista até chegar mensagem nova)
   nav: { guildId: HOME, channels: {} }, // canal escolhido por servidor (HOME -> DM ou null = Amigos)
   collapsed: {}, // id da categoria -> true (recolhida)
+  openFolders: {}, // id da pasta de servidores -> true (aberta na barra)
   nsfwAllowed: {}, // channelId -> true: já confirmou a idade para ver este canal NSFW
   showMembers: true,
 
@@ -70,7 +73,7 @@ export const useStore = (selector) => useSyncExternalStore(subscribe, () => sele
 
 // --- persistência do estado local ---
 
-const LOCAL_KEYS = ['readStates', 'mentions', 'closedDms', 'nav', 'collapsed', 'nsfwAllowed', 'showMembers'];
+const LOCAL_KEYS = ['readStates', 'mentions', 'closedDms', 'nav', 'collapsed', 'openFolders', 'nsfwAllowed', 'showMembers'];
 let persistTimer = null;
 
 function persist() {
@@ -144,7 +147,7 @@ function addGuild(s, g) {
     voiceStates,
     channels,
     readStates,
-    guilds: { ...s.guilds, [g.id]: { ...guildFields(g), roles: indexBy(g.roles) } },
+    guilds: { ...s.guilds, [g.id]: { ...guildFields(g), roles: indexBy(g.roles), emojis: g.emojis ?? [] } },
     guildOrder: orderGuilds(s.guildOrder.includes(g.id) ? s.guildOrder : [...s.guildOrder, g.id], s.guildPositions),
     members: { ...s.members, [g.id]: members },
   };
@@ -231,6 +234,7 @@ function reduce(s, { type, d }) {
         users: { [d.user.id]: d.user },
         layer: s.user?.id === d.user.id ? s.layer : null,
         guildPositions: d.user_settings?.guild_positions ?? [],
+        guildFolders: d.user_settings?.guild_folders ?? [],
         notes: d.notes ?? {},
       };
       next.user = { ...d.user, custom_status: d.user_settings?.custom_status ?? null };
@@ -272,6 +276,12 @@ function reduce(s, { type, d }) {
 
     case 'GUILD_DELETE':
       return removeGuild(s, d.id);
+
+    case 'GUILD_EMOJIS_UPDATE': {
+      const guild = s.guilds[d.guild_id];
+      if (!guild) return s;
+      return { ...s, guilds: { ...s.guilds, [guild.id]: { ...guild, emojis: d.emojis } } };
+    }
 
     case 'GUILD_ROLES_UPDATE': {
       const guild = s.guilds[d.guild_id];
@@ -349,16 +359,24 @@ function reduce(s, { type, d }) {
       return { ...s, users: { ...s.users, [d.id]: d } };
 
     case 'USER_SETTINGS_UPDATE': {
-      const { guild_positions: positions, ...settings } = d;
+      const { guild_positions: positions, guild_folders: folders, ...settings } = d;
       const user = { ...s.user, ...settings };
       const users = { ...s.users, [user.id]: { ...s.users[user.id], ...settings } };
-      if (!positions) return { ...s, user, users };
-      return { ...s, user, users, guildPositions: positions, guildOrder: orderGuilds(s.guildOrder, positions) };
+      let next = { ...s, user, users };
+      if (positions) next = { ...next, guildPositions: positions, guildOrder: orderGuilds(s.guildOrder, positions) };
+      if (folders) next = { ...next, guildFolders: folders };
+      return next;
     }
 
-    // Ordem nova arrastando na barra: aplica na hora (o servidor confirma com USER_SETTINGS_UPDATE).
+    // Ordem (e pastas) novas arrastando na barra: aplica na hora (o servidor confirma com USER_SETTINGS_UPDATE).
     case 'GUILD_ORDER':
       return { ...s, guildPositions: d, guildOrder: orderGuilds(s.guildOrder, d) };
+
+    case 'GUILD_FOLDERS':
+      return { ...s, guildFolders: d };
+
+    case 'TOGGLE_FOLDER':
+      return { ...s, openFolders: s.openFolders[d] ? without(s.openFolders, d) : { ...s.openFolders, [d]: true } };
 
     case 'GUILD_AUDIT_LOG_ENTRY_CREATE':
       return { ...s, auditUpdated: { ...s.auditUpdated, [d.guild_id]: Date.now() } };
@@ -448,13 +466,14 @@ function reduce(s, { type, d }) {
       const list = entry.list.map((m) => {
         if (m.id !== d.message_id) return m;
         let reactions = m.reactions ?? [];
-        const current = reactions.find((r) => r.emoji === d.emoji);
+        // Emoji personalizado renomeado: a reação é a mesma (pelo id) e passa a ter o nome novo.
+        const current = reactions.find((r) => sameEmoji(r.emoji, d.emoji));
         if (add && !current) reactions = [...reactions, { emoji: d.emoji, user_ids: [d.user_id] }];
         else if (current) {
           const ids = add ? [...new Set([...current.user_ids, d.user_id])] : current.user_ids.filter((id) => id !== d.user_id);
           reactions = ids.length
-            ? reactions.map((r) => (r.emoji === d.emoji ? { ...r, user_ids: ids } : r))
-            : reactions.filter((r) => r.emoji !== d.emoji);
+            ? reactions.map((r) => (r === current ? { ...r, emoji: d.emoji, user_ids: ids } : r))
+            : reactions.filter((r) => r !== current);
         }
         return { ...m, reactions };
       });

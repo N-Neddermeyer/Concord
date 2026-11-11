@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import {
-  CHANNEL_CATEGORY, CHANNEL_DM, CHANNEL_GROUP_DM, CHANNEL_THREAD, CHANNEL_VOICE, REL, messagePayload, privateUser, publicUser, q, toChannel,
-  toOverwrite, toThread,
+  CHANNEL_CATEGORY, CHANNEL_DM, CHANNEL_GROUP_DM, CHANNEL_THREAD, CHANNEL_VOICE, REL, guildFoldersOf, messagePayload, privateUser, publicUser, q, toChannel,
+  toEmoji, toOverwrite, toThread,
 } from './db.js';
 import { P, computeOverwrites, computePermissions, has, highestPosition } from './permissions.js';
 import { snowflake } from './snowflake.js';
@@ -236,6 +236,7 @@ export function buildGuild(guild, viewerId) {
   return {
     ...guildFields(guild),
     roles: q.roles.all(guild.id).map(toRole),
+    emojis: q.emojisOf.all(guild.id).map(toEmoji),
     channels: channels.filter((c) => visible.has(c.id) && c.type !== CHANNEL_THREAD).map((c) => toChannel(c, overwrites.get(c.id))),
     threads: channels.filter((c) => visible.has(c.id) && c.type === CHANNEL_THREAD).map(toThread),
     members,
@@ -465,7 +466,11 @@ function handleIdentify(ws, d) {
     v: 1,
     session_id: randomUUID(),
     user: privateUser(user),
-    user_settings: { guild_positions: JSON.parse(user.guild_positions ?? '[]'), custom_status: customStatusOf(user) },
+    user_settings: {
+      guild_positions: JSON.parse(user.guild_positions ?? '[]'),
+      guild_folders: guildFoldersOf(user),
+      custom_status: customStatusOf(user),
+    },
     notes: Object.fromEntries(q.notesOf.all(user.id).map((n) => [n.target_id, n.note])),
     guilds: q.guildsOf.all(user.id).map((g) => buildGuild(g, user.id)),
     relationships,
@@ -475,6 +480,12 @@ function handleIdentify(ws, d) {
   }, 'READY');
 
   if (firstSession) broadcastPresence(user.id);
+}
+
+// Encerra todas as sessões do usuário (conta desativada ou excluída): 4004 faz o cliente voltar ao login.
+export function disconnectUser(userId) {
+  leaveVoice(userId);
+  for (const ws of sockets.get(userId) ?? []) ws.close(4004, 'Authentication failed');
 }
 
 function handleClose(ws) {

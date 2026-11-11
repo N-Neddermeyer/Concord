@@ -100,7 +100,8 @@ export default function MessageAttachments({ message }) {
 }
 
 // Visualizador de imagem (clique na imagem): setas trocam entre as imagens da mensagem.
-function MediaViewer({ close, items, index: initial }) {
+// Também abre as imagens das prévias de links (sem tamanho do arquivo; "abrir" vai ao link).
+export function MediaViewer({ close, items, index: initial }) {
   const [index, setIndex] = useState(initial);
   const a = items[index];
   const many = items.length > 1;
@@ -120,10 +121,10 @@ function MediaViewer({ close, items, index: initial }) {
       <header className="media-viewer-bar">
         <div className="media-viewer-title">
           <span>{a.filename}</span>
-          <small>{a.width && a.height ? `${a.width} × ${a.height} · ` : ''}{formatSize(a.size)}</small>
+          <small>{[a.width && a.height && `${a.width} × ${a.height}`, a.size != null && formatSize(a.size)].filter(Boolean).join(' · ')}</small>
         </div>
         <a className="media-viewer-button" href={a.url} download={a.filename} aria-label="Baixar" title="Baixar"><Download size={20} /></a>
-        <a className="media-viewer-button" href={a.url} target="_blank" rel="noreferrer" aria-label="Abrir no navegador" title="Abrir no navegador">
+        <a className="media-viewer-button" href={a.href ?? a.url} target="_blank" rel="noreferrer" aria-label="Abrir no navegador" title="Abrir no navegador">
           <ExternalLink size={20} />
         </a>
         <button className="media-viewer-button" onClick={() => close()} aria-label="Fechar" title="Fechar"><X size={22} /></button>

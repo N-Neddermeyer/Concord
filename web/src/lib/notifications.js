@@ -1,3 +1,4 @@
+import { plainEmojis } from './emoji.js';
 import { gateway } from './gateway.js';
 import { native } from './native.js';
 import { getSettings } from './settings.js';
@@ -27,7 +28,7 @@ gateway.on((t, d) => {
     ? `${memberName(s, channel.guild_id, d.author.id, d.author)} (#${channel.name}, ${s.guilds[channel.guild_id]?.name})`
     : channel?.type === 3 ? `${displayName(d.author)} (${privateChannelName(s, channel)})` : displayName(d.author);
   const files = d.attachments?.length ?? 0;
-  const body = d.content || (files ? `Enviou ${files === 1 ? 'um anexo' : `${files} anexos`}.` : '');
+  const body = plainEmojis(d.content) || (files ? `Enviou ${files === 1 ? 'um anexo' : `${files} anexos`}.` : '');
   const notification = new Notification(title, { body: body.slice(0, 200), icon: d.author.avatar ?? undefined, silent: true });
   notification.onclick = () => {
     window.focus();
