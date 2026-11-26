@@ -188,6 +188,7 @@ export default function AuditLog({ guild }) {
       else if (key === 'rate_limit_per_user') lines.push(<>Alterou o modo lento de <b>{slowmodeLabel(from ?? 0)}</b> para <b>{slowmodeLabel(to ?? 0)}</b></>);
       else if (key === 'parent_id') lines.push(to ? <>Moveu para a categoria <b>{state.channels[to]?.name ?? 'excluída'}</b></> : <>Tirou da categoria</>);
       else if (key === 'icon_hash') lines.push(to ? <>Alterou o ícone</> : <>Removeu o ícone</>);
+      else if (key === 'owner_id') lines.push(<>Transferiu a propriedade para {who(to)}</>);
       else if (key === 'banner_hash') lines.push(to ? <>Alterou o banner</> : <>Removeu o banner</>);
       else if (key === 'system_channel_id') lines.push(to ? <>Definiu o canal de mensagens do sistema como {channel(to)}</> : <>Desativou as mensagens do sistema</>);
       else if (key === 'system_channel_flags') lines.push((to ?? 0) & 1 ? <>Desativou a mensagem de boas-vindas</> : <>Ativou a mensagem de boas-vindas</>);

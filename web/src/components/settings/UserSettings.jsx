@@ -105,7 +105,7 @@ function Account({ onToken, onLogout }) {
       <p className="muted small">
         Desativar a conta faz você sair de todas as sessões e aparecer offline; dá para reativá-la quando quiser, entrando de novo.
         Excluir a conta é permanente.
-        {ownsGuild && ' Antes, exclua os servidores de que você é dono.'}
+        {ownsGuild && ' Antes, transfira a propriedade ou exclua os servidores de que você é dono.'}
       </p>
       <div className="button-row">
         <button className="button danger" onClick={() => leave('disable')}>Desativar conta</button>

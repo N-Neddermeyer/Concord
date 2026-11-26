@@ -688,6 +688,42 @@ export function ChangeUsernameModal({ close, user }) {
 }
 
 // Desativar ou excluir a conta: pede a senha. O servidor encerra as sessões (o app volta ao login).
+export function TransferOwnershipModal({ close, guildId, userId }) {
+  const guild = useStore((s) => s.guilds[guildId]);
+  const user = useStore((s) => s.users[userId]);
+  const name = useStore((s) => memberName(s, guildId, userId));
+  const [ack, setAck] = useState(false);
+  const [submit, busy, error] = useSubmit(async () => {
+    await api(`/guilds/${guildId}`, { method: 'PATCH', body: { owner_id: userId } });
+    close(true);
+  });
+  return (
+    <Modal
+      title="Transferir propriedade"
+      onClose={close}
+      className="small"
+      footer={
+        <>
+          <button className="button link-button" onClick={() => close(false)}>Cancelar</button>
+          <button className="button danger" disabled={busy || !ack} onClick={submit}>Transferir propriedade</button>
+        </>
+      }
+    >
+      <p>
+        Transferir a propriedade de <b>{guild?.name}</b> para <b>{name}</b> (@{user?.username})?
+      </p>
+      <div className="warning-box">
+        O novo dono terá controle total do servidor, inclusive para excluí-lo ou te expulsar. Você continua como membro, com os cargos que já tem.
+      </div>
+      <label className="checkbox-row">
+        <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
+        <span>Eu reconheço que, ao transferir a propriedade deste servidor para {name}, ele passa oficialmente a pertencer a essa pessoa.</span>
+      </label>
+      {error && <p className="error">{error}</p>}
+    </Modal>
+  );
+}
+
 export function LeaveAccountModal({ close, mode }) {
   const deleting = mode === 'delete';
   const [password, setPassword] = useState('');

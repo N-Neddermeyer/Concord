@@ -396,6 +396,7 @@ export const q = {
   updateGuild: db.prepare('UPDATE guilds SET name = ?, icon = ?, banner = ?, system_channel_id = ?, system_channel_flags = ? WHERE id = ?'),
   clearSystemChannel: db.prepare('UPDATE guilds SET system_channel_id = NULL WHERE system_channel_id = ?'),
   deleteGuild: db.prepare('DELETE FROM guilds WHERE id = ?'),
+  setGuildOwner: db.prepare('UPDATE guilds SET owner_id = ? WHERE id = ?'),
 
   member: db.prepare('SELECT * FROM members WHERE guild_id = ? AND user_id = ?'),
   memberIds: db.prepare('SELECT user_id FROM members WHERE guild_id = ?'),

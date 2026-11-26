@@ -9,7 +9,7 @@ import { closeLayer, memberName, openLayer, useStore } from '../../lib/store.js'
 import { displayName, formatShortDate } from '../../lib/util.js';
 import Avatar from '../Avatar.jsx';
 import { CustomEmoji } from '../Emoji.jsx';
-import { BanModal, DeleteGuildModal, NicknameModal } from '../modals.jsx';
+import { BanModal, DeleteGuildModal, NicknameModal, TransferOwnershipModal } from '../modals.jsx';
 import AuditLog from './AuditLog.jsx';
 import SettingsLayout, { SaveBar, Toggle, ToggleRow, isDirty } from './SettingsLayout.jsx';
 
@@ -491,6 +491,8 @@ function Members({ guild, perms }) {
                         has(perms, P.MANAGE_NICKNAMES) && (perms & (P.KICK_MEMBERS | P.BAN_MEMBERS)) !== 0 && { separator: true },
                         has(perms, P.KICK_MEMBERS) && { label: `Expulsar ${displayName(user)}`, danger: true, onClick: () => kick(user) },
                         has(perms, P.BAN_MEMBERS) && { label: `Banir ${displayName(user)}`, danger: true, onClick: () => openModal(BanModal, { guildId: guild.id, user }) },
+                        guild.owner_id === state.user.id && { separator: true },
+                        guild.owner_id === state.user.id && { label: 'Transferir propriedade', danger: true, onClick: () => openModal(TransferOwnershipModal, { guildId: guild.id, userId: id }) },
                       ],
                     })}
                   >

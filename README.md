@@ -159,7 +159,7 @@ direta, por STUN ou retransmitida pelo TURN, e o ping.
   cor do banner, sobre mim, com prévia), Aparência (claro/escuro/ônix, compacto, fonte, zoom),
   Voz e vídeo (dispositivos, volume, teste de microfone, sensibilidade, processamento),
   Notificações, Atalhos de teclado, Sair.
-- **Desativar e excluir a conta** (pedem a senha; quem é dono de servidor precisa excluí-lo antes):
+- **Desativar e excluir a conta** (pedem a senha; quem é dono de servidor precisa transferi-lo ou excluí-lo antes):
   desativar encerra as sessões e a pessoa fica offline; ao entrar de novo o app pergunta se quer
   reativar. Excluir tira a pessoa de servidores e grupos, desfaz amizades, pedidos e bloqueios, apaga
   as notas e anonimiza o perfil; as mensagens ficam como "Usuário excluído" e o nome de usuário fica livre.
@@ -167,6 +167,9 @@ direta, por STUN ou retransmitida pelo TURN, e o ping.
   banner), Cargos (cor, exibir separadamente, permissões, membros, ordem), Registro de auditoria
   (filtros por usuário e ação, detalhes de cada mudança, atualiza em tempo real), Membros (cargos,
   apelido, expulsar, banir), Convites, Banimentos, Excluir servidor.
+- **Transferir propriedade**: o dono abre o menu de um membro (clique direito na lista de membros ou
+  "⋮" em Configurações > Membros) > "Transferir propriedade", marca a confirmação e pronto. O novo dono
+  passa a ter controle total, todos veem a coroa mudar na hora e a troca fica no registro de auditoria.
 - **Configurações do canal e da categoria**: nome, tópico, modo lento, restrição de idade,
   Permissões, excluir.
 - **Status**: Online, Ausente, Não perturbe (silencia notificações), Invisível. Status personalizado
@@ -236,8 +239,7 @@ Só imagem, vídeo e áudio abrem no navegador; os demais tipos são sempre serv
 
 ## Limitações conhecidas
 
-- Excluir a conta é na hora (sem os 14 dias do Discord para desistir) e não há "Transferir
-  propriedade" do servidor: quem é dono precisa excluir os servidores antes de desativar ou excluir.
+- Excluir a conta é na hora (sem os 14 dias do Discord para desistir).
 - Sem logo própria por enquanto: o botão de início usa um ícone genérico e a bandeja um círculo.
 - Voz P2P em malha: boa para poucas pessoas na mesma rede. Para mais gente, troque por um SFU (LiveKit, mediasoup).
 - STUN/TURN: o clone não traz um servidor TURN; para chamadas pela internet configure um (veja acima).

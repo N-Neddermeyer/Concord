@@ -1,4 +1,4 @@
-import { Crown, IdCard, MessageCircle, Pencil, UserMinus, UserX } from 'lucide-react';
+import { Crown, IdCard, KeyRound, MessageCircle, Pencil, UserMinus, UserX } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { confirmDialog, openMenu, openModal, openPopout, pointRect, showError } from '../lib/dialogs.js';
 import { copyText } from '../lib/messages.js';
@@ -6,7 +6,7 @@ import { P, has, hoistedRole, memberColor, permissionsFor, rankOf } from '../lib
 import { memberName, useStore } from '../lib/store.js';
 import Avatar from './Avatar.jsx';
 import { CustomStatus } from './CustomStatus.jsx';
-import { BanModal, NicknameModal } from './modals.jsx';
+import { BanModal, NicknameModal, TransferOwnershipModal } from './modals.jsx';
 import { openDm } from './UserPopout.jsx';
 import { openProfile } from './UserProfile.jsx';
 import { voiceMenuItems } from './UserVolume.jsx';
@@ -45,6 +45,7 @@ export function openMemberMenu(e, state, guildId, userId) {
       outranks && (has(perms, P.KICK_MEMBERS) || has(perms, P.BAN_MEMBERS)) && { separator: true },
       outranks && has(perms, P.KICK_MEMBERS) && { label: `Expulsar ${name}`, icon: UserMinus, danger: true, onClick: kick },
       outranks && has(perms, P.BAN_MEMBERS) && { label: `Banir ${name}`, icon: UserX, danger: true, onClick: () => openModal(BanModal, { guildId, user }) },
+      !isMe && guild.owner_id === state.user.id && { label: 'Transferir propriedade', icon: KeyRound, danger: true, onClick: () => openModal(TransferOwnershipModal, { guildId, userId }) },
       { separator: true },
       { label: 'Copiar ID do usuário', icon: IdCard, onClick: () => copyText(userId) },
     ],

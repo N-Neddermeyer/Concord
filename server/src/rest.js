@@ -203,7 +203,7 @@ function checkCanLeaveAccount(req) {
   if (owned.length) {
     const names = owned.map((g) => g.name).join(', ');
     const count = owned.length === 1 ? 'um servidor' : `${owned.length} servidores`;
-    fail(400, `Você é dono de ${count} (${names}). Exclua-${owned.length === 1 ? 'o' : 'os'} antes.`, { code: 'OWNS_GUILDS' });
+    fail(400, `Você é dono de ${count} (${names}). Transfira a propriedade ou exclua ${owned.length === 1 ? 'o servidor' : 'os servidores'} antes.`, { code: 'OWNS_GUILDS' });
   }
 }
 
@@ -628,12 +628,20 @@ api.patch('/guilds/:guildId', (req, res) => {
     next.system_channel_id = channel?.id ?? null;
   }
   if (body.system_channel_flags !== undefined) next.system_channel_flags = Number(body.system_channel_flags) & SUPPRESS_JOIN_NOTIFICATIONS;
+  // Transferir propriedade (owner_id, como no Discord): só o dono, para outro membro.
+  if (body.owner_id !== undefined && String(body.owner_id) !== guild.owner_id) {
+    if (guild.owner_id !== req.user.id) fail(403, 'Só o dono pode transferir a propriedade do servidor.');
+    const target = q.userById.get(String(body.owner_id));
+    if (!target || target.deleted || !q.member.get(guild.id, target.id)) fail(400, 'O novo dono precisa ser membro do servidor.');
+    next.owner_id = target.id;
+  }
 
   q.updateGuild.run(next.name, next.icon, next.banner, next.system_channel_id, next.system_channel_flags, guild.id);
+  if (next.owner_id !== guild.owner_id) q.setGuildOwner.run(next.owner_id, guild.id);
   const changes = diff(
     { ...guild, icon_hash: imageHash(guild.icon), banner_hash: imageHash(guild.banner) },
     { ...next, icon_hash: imageHash(next.icon), banner_hash: imageHash(next.banner) },
-    ['name', 'icon_hash', 'banner_hash', 'system_channel_id', 'system_channel_flags'],
+    ['name', 'icon_hash', 'banner_hash', 'system_channel_id', 'system_channel_flags', 'owner_id'],
   );
   if (changes.length) audit(guild.id, req.user.id, AUDIT.GUILD_UPDATE, { target: guild.id, changes });
   const update = guildFields(q.guild.get(guild.id));
@@ -664,7 +672,7 @@ function removeMember(guild, userId) {
 
 api.delete('/users/@me/guilds/:guildId', (req, res) => {
   const { guild } = loadGuild(req);
-  if (guild.owner_id === req.user.id) fail(400, 'O dono não pode sair do servidor. Transfira-o ou exclua-o.');
+  if (guild.owner_id === req.user.id) fail(400, 'O dono não pode sair do servidor. Transfira a propriedade ou exclua-o.');
   removeMember(guild, req.user.id);
   res.status(204).end();
 });
