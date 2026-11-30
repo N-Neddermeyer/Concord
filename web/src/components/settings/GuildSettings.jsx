@@ -7,6 +7,7 @@ import { P, PERMISSION_GROUPS, has, memberColor, permissionsFor, rankOf, sortedR
 import { TEXT, sidebarOrder } from '../../lib/channels.js';
 import { closeLayer, memberName, openLayer, useStore } from '../../lib/store.js';
 import { displayName, formatShortDate } from '../../lib/util.js';
+import { timeLeft } from '../../lib/invites.js';
 import Avatar from '../Avatar.jsx';
 import { CustomEmoji } from '../Emoji.jsx';
 import { BanModal, DeleteGuildModal, NicknameModal, TransferOwnershipModal } from '../modals.jsx';
@@ -665,13 +666,13 @@ function Invites({ guild }) {
       <p className="muted">Aqui está uma lista de todos os convites ativos. Você pode revogar qualquer um deles.</p>
       {error && <p className="error">{error}</p>}
       <div className="table">
-        <div className="table-head invites-grid"><span>Convidador</span><span>Código do convite</span><span>Usos</span><span>Criado</span><span /></div>
+        <div className="table-head invites-grid"><span>Convidador</span><span>Código do convite</span><span>Usos</span><span>Expira</span><span /></div>
         {invites?.map((i) => (
           <div key={i.code} className="table-row invites-grid">
             <span className="member-cell"><Avatar user={i.inviter} size={24} /><span>{displayName(i.inviter)}</span></span>
             <span className="mono">{i.code}</span>
-            <span>{i.uses}</span>
-            <span className="muted small">{i.created_at ? formatShortDate(i.created_at) : '—'}</span>
+            <span>{i.max_uses ? `${i.uses}/${i.max_uses}` : i.uses}</span>
+            <span className="muted small" title={i.created_at ? `Criado em ${formatShortDate(i.created_at)}` : undefined}>{i.expires_at ? timeLeft(i.expires_at) : 'Nunca'}</span>
             <span><button className="icon-button danger" aria-label="Revogar convite" title="Revogar convite" onClick={() => revoke(i.code)}><X size={16} /></button></span>
           </div>
         ))}

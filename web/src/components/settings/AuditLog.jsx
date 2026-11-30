@@ -4,6 +4,7 @@ import { api } from '../../lib/api.js';
 import { PERMISSION_GROUPS } from '../../lib/permissions.js';
 import { memberName, useStore } from '../../lib/store.js';
 import { archiveLabel, displayName, formatMessageTime, snowflakeTime } from '../../lib/util.js';
+import { inviteAgeLabel } from '../../lib/invites.js';
 import Avatar from '../Avatar.jsx';
 import { slowmodeLabel } from './ChannelSettings.jsx';
 
@@ -192,6 +193,8 @@ export default function AuditLog({ guild }) {
       else if (key === 'banner_hash') lines.push(to ? <>Alterou o banner</> : <>Removeu o banner</>);
       else if (key === 'system_channel_id') lines.push(to ? <>Definiu o canal de mensagens do sistema como {channel(to)}</> : <>Desativou as mensagens do sistema</>);
       else if (key === 'system_channel_flags') lines.push((to ?? 0) & 1 ? <>Desativou a mensagem de boas-vindas</> : <>Ativou a mensagem de boas-vindas</>);
+      else if (key === 'max_age') lines.push(<>Expira após: <b>{inviteAgeLabel(to ?? 0)}</b></>);
+      else if (key === 'max_uses') lines.push(<>Número máximo de usos: <b>{to ? to : 'sem limite'}</b></>);
       else if (key === 'archived') lines.push(to ? <>Arquivou a conversa</> : <>Desarquivou a conversa</>);
       else if (key === 'locked') lines.push(to ? <>Bloqueou a conversa</> : <>Desbloqueou a conversa</>);
       else if (key === 'auto_archive_duration') lines.push(<>Arquivar após inatividade: <b>{archiveLabel(to)}</b></>);

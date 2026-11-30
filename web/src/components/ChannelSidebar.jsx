@@ -1,5 +1,5 @@
 import {
-  ChevronDown, ChevronRight, FolderPlus, Hash, HeadphoneOff, IdCard, Link, Lock, LogOut, MicOff, Pencil, Plus, Settings, Trash2, TriangleAlert,
+  ChevronDown, ChevronRight, CopyPlus, FolderPlus, Hash, HeadphoneOff, IdCard, Link, Lock, LogOut, MicOff, Pencil, Plus, Settings, Trash2, TriangleAlert,
   UserPlus, Video, Volume2, X,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -13,7 +13,7 @@ import { useSettings } from '../lib/settings.js';
 import { userAudio, voice } from '../lib/voice.js';
 import Avatar from './Avatar.jsx';
 import { openMemberMenu } from './MemberList.jsx';
-import { CreateCategoryModal, CreateChannelModal, InviteModal, NicknameModal } from './modals.jsx';
+import { CloneChannelModal, CreateCategoryModal, CreateChannelModal, InviteModal, NicknameModal } from './modals.jsx';
 import { SidebarThreads, threadMenuItems } from './Threads.jsx';
 
 const SETTINGS_PERMS = P.MANAGE_GUILD | P.MANAGE_ROLES | P.KICK_MEMBERS | P.BAN_MEMBERS | P.VIEW_AUDIT_LOG | P.MANAGE_GUILD_EXPRESSIONS;
@@ -116,6 +116,7 @@ export default function ChannelSidebar({ guildId, activeChannelId }) {
         { label: 'Copiar link', icon: Link, onClick: () => copyText(channelLink(c)) },
         canEdit(c) && { separator: true },
         canEdit(c) && { label: 'Editar canal', icon: Settings, onClick: () => editChannel(c) },
+        canManageChannels && { label: 'Clonar canal', icon: CopyPlus, onClick: () => openModal(CloneChannelModal, { channel: c }) },
         has(cp, P.MANAGE_CHANNELS) && { label: 'Excluir canal', icon: Trash2, danger: true, onClick: () => deleteChannel(c) },
         { separator: true },
         { label: 'Copiar ID do canal', icon: IdCard, onClick: () => copyText(c.id) },

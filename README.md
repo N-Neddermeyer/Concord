@@ -137,6 +137,12 @@ direta, por STUN ou retransmitida pelo TURN, e o ping.
 - **Servidores**: criar (com ícone) / entrar por convite, menu do servidor, categorias recolhíveis,
   canais de texto e voz, tópico do canal, não lidas e menções, lista de membros agrupada por cargo.
   Banner no topo da lista de canais e mensagem aleatória de boas-vindas (tipo 7) no canal de sistema.
+- **Convites com validade e limite de usos**: em "Convidar pessoas" > "Editar convite" dá para escolher
+  quando expira (30 min a 7 dias, ou nunca; o padrão é 7 dias) e quantas vezes pode ser usado (1 a 100,
+  ou sem limite). Vencidos ou esgotados deixam de valer. Em Configurações > Convites aparecem os usos
+  (ex.: 3/10) e quanto falta para expirar.
+- **Clonar canal**: clique direito no canal > "Clonar canal" cria uma cópia logo abaixo dele, com o
+  mesmo tópico, modo lento, restrição de idade, categoria e permissões (as permissões só com "Gerenciar cargos").
 - **Pastas de servidores**: na barra da esquerda, soltar um servidor no meio de outro cria uma pasta
   (soltar no meio da pasta põe dentro; acima/abaixo reordena). Fechada mostra as miniaturas e soma
   não lidas e menções; clicar abre. Clique direito: "Configurações da pasta" (nome e cor) e "Desfazer

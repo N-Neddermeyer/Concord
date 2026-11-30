@@ -876,9 +876,13 @@ api.post('/guilds/:guildId/channels', (req, res) => {
     checkOverwriteGrant(perms, inherited, overwrites);
   }
 
+  // position (opcional, como no Discord): entra nessa posição e empurra os seguintes; usado por "Clonar canal".
+  const position = Number.isInteger(body.position) && body.position >= 0 ? body.position : null;
+  const shifted = position === null ? [] : q.channelsFromPosition.all(guild.id, position).map((c) => c.id);
   const id = snowflake();
   db.transaction(() => {
-    q.insertChannel.run(id, guild.id, name, type, q.nextChannelPosition.get(guild.id).pos, parentId);
+    if (position !== null) q.shiftChannels.run(guild.id, position);
+    q.insertChannel.run(id, guild.id, name, type, position ?? q.nextChannelPosition.get(guild.id).pos, parentId);
     if (type !== CHANNEL_CATEGORY) {
       q.updateGuildChannel.run(name, type === CHANNEL_TEXT ? String(body.topic ?? '').slice(0, 1024) : '', body.nsfw ? 1 : 0,
         type === CHANNEL_TEXT && body.rate_limit_per_user !== undefined ? slowmode(body.rate_limit_per_user) : 0, id);
@@ -888,7 +892,7 @@ api.post('/guilds/:guildId/channels', (req, res) => {
   const created = q.channel.get(id);
   const createdChanges = diff({}, auditChannel(created), ['name', 'type', 'nsfw', 'rate_limit_per_user']).filter((c) => c.key === 'type' || c.new_value);
   audit(guild.id, req.user.id, AUDIT.CHANNEL_CREATE, { target: id, changes: createdChanges });
-  syncChannels(guild.id, [id]);
+  syncChannels(guild.id, [id, ...shifted]);
   res.status(201).json(toChannel(created));
 });
 
@@ -1445,19 +1449,39 @@ api.delete('/guilds/:guildId/emojis/:emojiId', (req, res) => {
 
 // --- convites ---
 
+// Validade (max_age, em segundos) e limite de usos (max_uses), como no Discord: 0 = sem limite.
+const MAX_INVITE_AGE = 7 * 24 * 3600;
+const inviteExpiresAt = (i) => (i.max_age && i.created_at ? new Date(Date.parse(i.created_at) + i.max_age * 1000).toISOString() : null);
+const inviteUsable = (i) => {
+  const expires = inviteExpiresAt(i);
+  return !(expires && Date.parse(expires) <= Date.now()) && !(i.max_uses && i.uses >= i.max_uses);
+};
+const toInvite = (i) => ({
+  code: i.code, guild_id: i.guild_id, uses: i.uses, max_uses: i.max_uses ?? 0, max_age: i.max_age ?? 0,
+  created_at: i.created_at, expires_at: inviteExpiresAt(i),
+});
+
 api.post('/guilds/:guildId/invites', (req, res) => {
   const { guild } = loadGuild(req, P.CREATE_INSTANT_INVITE);
+  const body = req.body ?? {};
+  const maxAge = body.max_age === undefined ? MAX_INVITE_AGE : Number(body.max_age);
+  const maxUses = body.max_uses === undefined ? 0 : Number(body.max_uses);
+  if (!Number.isInteger(maxAge) || maxAge < 0 || maxAge > MAX_INVITE_AGE) fail(400, 'Validade do convite inválida (0 a 7 dias).');
+  if (!Number.isInteger(maxUses) || maxUses < 0 || maxUses > 100) fail(400, 'Número máximo de usos inválido (0 a 100).');
   const code = randomBytes(6).toString('base64url');
-  q.insertInvite.run(code, guild.id, req.user.id, now());
-  audit(guild.id, req.user.id, AUDIT.INVITE_CREATE, { changes: [{ key: 'code', new_value: code }] });
-  res.status(201).json({ code, guild_id: guild.id });
+  q.insertInvite.run(code, guild.id, req.user.id, now(), maxAge, maxUses);
+  audit(guild.id, req.user.id, AUDIT.INVITE_CREATE, {
+    changes: [{ key: 'code', new_value: code }, { key: 'max_age', new_value: maxAge }, { key: 'max_uses', new_value: maxUses }],
+  });
+  res.status(201).json(toInvite(q.invite.get(code)));
 });
 
 api.get('/guilds/:guildId/invites', (req, res) => {
   const { guild } = loadGuild(req, P.MANAGE_GUILD);
-  res.json(q.invitesOf.all(guild.id).map((i) => ({
-    code: i.code, uses: i.uses, created_at: i.created_at, inviter: publicUser(i, i.creator_id),
-  })));
+  const all = q.invitesOf.all(guild.id);
+  // Vencidos ou esgotados somem da lista (e do banco), como no Discord.
+  for (const i of all) if (!inviteUsable(i)) q.deleteInvite.run(i.code);
+  res.json(all.filter(inviteUsable).map((i) => ({ ...toInvite({ ...i, guild_id: guild.id }), inviter: publicUser(i, i.creator_id) })));
 });
 
 api.delete('/invites/:code', (req, res) => {
@@ -1476,13 +1500,20 @@ api.post('/invites/:code', (req, res) => {
   const code = req.params.code.split('/').pop();
   const invite = q.invite.get(code);
   if (!invite) fail(404, 'O convite é inválido ou expirou.');
+  const member = q.member.get(invite.guild_id, req.user.id);
+  if (!member && !inviteUsable(invite)) {
+    q.deleteInvite.run(invite.code);
+    fail(404, 'O convite é inválido ou expirou.');
+  }
   if (q.ban.get(invite.guild_id, req.user.id)) fail(403, 'Você está banido deste servidor.');
 
-  const joined = !q.member.get(invite.guild_id, req.user.id);
+  const joined = !member;
   if (joined) {
     const joined_at = now();
     q.insertMember.run(invite.guild_id, req.user.id, joined_at);
     q.useInvite.run(invite.code);
+    // Atingiu o limite de usos: o convite deixa de existir.
+    if (invite.max_uses && invite.uses + 1 >= invite.max_uses) q.deleteInvite.run(invite.code);
     dispatchToGuild(invite.guild_id, 'GUILD_MEMBER_ADD', {
       guild_id: invite.guild_id,
       user: publicUser(req.user),

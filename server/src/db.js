@@ -302,6 +302,14 @@ const migrations = [
       ALTER TABLE users ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
     `);
   },
+  // 9: convites com validade (max_age, em segundos) e limite de usos (max_uses); 0 = sem limite.
+  // Os convites que já existiam ficam sem limite.
+  () => {
+    db.exec(`
+      ALTER TABLE invites ADD COLUMN max_age INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE invites ADD COLUMN max_uses INTEGER NOT NULL DEFAULT 0;
+    `);
+  },
 ];
 
 // Mudanças de esquema rodam com as chaves estrangeiras desligadas (exigência do SQLite
@@ -428,6 +436,8 @@ export const q = {
   channel: db.prepare('SELECT * FROM channels WHERE id = ?'),
   channelsOf: db.prepare('SELECT * FROM channels WHERE guild_id = ? ORDER BY position, id'),
   nextChannelPosition: db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS pos FROM channels WHERE guild_id = ?'),
+  channelsFromPosition: db.prepare('SELECT id FROM channels WHERE guild_id = ? AND position >= ? AND type IN (0, 2, 4)'),
+  shiftChannels: db.prepare('UPDATE channels SET position = position + 1 WHERE guild_id = ? AND position >= ? AND type IN (0, 2, 4)'),
   insertChannel: db.prepare('INSERT INTO channels (id, guild_id, name, type, position, parent_id) VALUES (?, ?, ?, ?, ?, ?)'),
   updateChannel: db.prepare('UPDATE channels SET name = ?, topic = ? WHERE id = ?'),
   updateGuildChannel: db.prepare('UPDATE channels SET name = ?, topic = ?, nsfw = ?, rate_limit_per_user = ? WHERE id = ?'),
@@ -552,9 +562,9 @@ export const q = {
 
   invite: db.prepare('SELECT * FROM invites WHERE code = ?'),
   invitesOf: db.prepare(`
-    SELECT i.code, i.uses, i.created_at, i.creator_id, ${AUTHOR_COLUMNS} FROM invites i
+    SELECT i.code, i.uses, i.max_uses, i.max_age, i.created_at, i.creator_id, ${AUTHOR_COLUMNS} FROM invites i
     JOIN users u ON u.id = i.creator_id WHERE i.guild_id = ? ORDER BY i.created_at DESC`),
-  insertInvite: db.prepare('INSERT INTO invites (code, guild_id, creator_id, created_at) VALUES (?, ?, ?, ?)'),
+  insertInvite: db.prepare('INSERT INTO invites (code, guild_id, creator_id, created_at, max_age, max_uses) VALUES (?, ?, ?, ?, ?, ?)'),
   useInvite: db.prepare('UPDATE invites SET uses = uses + 1 WHERE code = ?'),
   deleteInvite: db.prepare('DELETE FROM invites WHERE code = ?'),
 

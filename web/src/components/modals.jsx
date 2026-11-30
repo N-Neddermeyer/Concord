@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.js';
 import { DEFAULT_FOLDER_COLOR, FOLDER_COLORS, folderColor, updateFolder } from '../lib/folders.js';
 import { pickImage } from '../lib/image.js';
+import { DEFAULT_INVITE_AGE, INVITE_AGES, INVITE_USES, inviteAgeLabel } from '../lib/invites.js';
 import { OVERWRITE_MEMBER, OVERWRITE_ROLE, P, channelPermissionsFor, has, permissionsFor, sortedRoles } from '../lib/permissions.js';
 import { HOME, REL, dmRecipient, getState, memberName, navigate, privateChannelName, useStore } from '../lib/store.js';
 import { displayName } from '../lib/util.js';
@@ -380,14 +381,22 @@ export function InviteModal({ close, guildId }) {
   const relationships = useStore((s) => s.relationships);
   const users = useStore((s) => s.users);
   const members = useStore((s) => s.members[guildId]);
-  const [code, setCode] = useState(null);
+  const [invite, setInvite] = useState(null);
   const [error, setError] = useState(null);
   const [copied, setCopied] = useState(false);
   const [sent, setSent] = useState({});
+  const [editing, setEditing] = useState(false);
+  const [maxAge, setMaxAge] = useState(DEFAULT_INVITE_AGE);
+  const [maxUses, setMaxUses] = useState(0);
+  const code = invite?.code ?? null;
 
+  const generate = (body) => {
+    setError(null);
+    return api(`/guilds/${guildId}/invites`, { method: 'POST', body }).then(setInvite, (e) => setError(e.message));
+  };
   useEffect(() => {
-    api(`/guilds/${guildId}/invites`, { method: 'POST' }).then((i) => setCode(i.code), (e) => setError(e.message));
-  }, [guildId]);
+    generate({ max_age: DEFAULT_INVITE_AGE, max_uses: 0 });
+  }, [guildId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const friends = Object.entries(relationships)
     .filter(([id, r]) => r.type === REL.FRIEND && !members?.[id])
@@ -406,6 +415,41 @@ export function InviteModal({ close, guildId }) {
     setSent((s) => ({ ...s, [user.id]: true }));
   };
 
+  if (editing) {
+    const save = async () => {
+      await generate({ max_age: maxAge, max_uses: maxUses });
+      setEditing(false);
+    };
+    return (
+      <Modal
+        title="Configurações do convite"
+        onClose={close}
+        className="small"
+        footer={
+          <>
+            <button className="button link-button" onClick={() => setEditing(false)}>Cancelar</button>
+            <button className="button brand" onClick={save}>Gerar um novo código</button>
+          </>
+        }
+      >
+        <label className="field">
+          <span className="field-label">Expirar após</span>
+          <select className="input" value={maxAge} onChange={(e) => setMaxAge(Number(e.target.value))}>
+            {INVITE_AGES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">Número máximo de usos</span>
+          <select className="input" value={maxUses} onChange={(e) => setMaxUses(Number(e.target.value))}>
+            {INVITE_USES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          </select>
+        </label>
+        {error && <p className="error">{error}</p>}
+      </Modal>
+    );
+  }
+
+  const usesNote = invite?.max_uses ? ' e pode ser usado ' + (invite.max_uses === 1 ? 'uma vez' : invite.max_uses + ' vezes') : '';
   return (
     <Modal title={`Convide amigos para ${guild.name}`} onClose={close} className="invite-modal">
       {friends.length > 0 && (
@@ -429,7 +473,64 @@ export function InviteModal({ close, guildId }) {
         </button>
       </div>
       {error && <p className="error">{error}</p>}
+      {invite && (
+        <p className="muted small invite-expiry">
+          {invite.max_age ? `Seu código de convite expira em ${inviteAgeLabel(invite.max_age)}` : 'Seu código de convite nunca expira'}{usesNote}.{' '}
+          <button className="link" onClick={() => { setMaxAge(invite.max_age); setMaxUses(invite.max_uses); setEditing(true); }}>Editar convite</button>
+        </p>
+      )}
       <p className="muted small">Quem receber o código entra pelo botão “Adicionar um servidor” → “Entre em um servidor”.</p>
+    </Modal>
+  );
+}
+
+// --- clonar canal (mesmas permissões, tópico, modo lento e restrição de idade) ---
+
+export function CloneChannelModal({ close, channel }) {
+  const canRoles = useStore((s) => has(permissionsFor(s, channel.guild_id), P.MANAGE_ROLES));
+  const [name, setName] = useState(channel.name);
+  const isText = channel.type === 0;
+  const [create, busy, error] = useSubmit(async () => {
+    const body = {
+      name,
+      type: channel.type,
+      parent_id: channel.parent_id,
+      topic: channel.topic,
+      nsfw: channel.nsfw,
+      rate_limit_per_user: channel.rate_limit_per_user,
+      position: channel.position + 1,
+    };
+    if (canRoles) body.permission_overwrites = channel.permission_overwrites;
+    const created = await api(`/guilds/${channel.guild_id}/channels`, { method: 'POST', body });
+    if (isText) navigate(channel.guild_id, created.id);
+    close(created);
+  });
+  const Icon = isText ? Hash : Volume2;
+  return (
+    <Modal
+      title={isText ? 'Clonar canal de texto' : 'Clonar canal de voz'}
+      onClose={close}
+      className="small"
+      footer={
+        <>
+          <button className="button link-button" onClick={() => close()}>Cancelar</button>
+          <button className="button brand" disabled={busy || !name.trim()} onClick={create}>Criar canal</button>
+        </>
+      }
+    >
+      <label className="field">
+        <span className="field-label">Nome do canal</span>
+        <div className="input-with-icon">
+          <Icon size={16} />
+          <input className="input" value={name} autoFocus maxLength={100} onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && name.trim() && create()} />
+        </div>
+      </label>
+      <p className="muted small">
+        Será criado um canal com {canRoles ? 'as mesmas permissões e ' : ''}as mesmas configurações de <b>{isText ? '#' : ''}{channel.name}</b>, logo abaixo dele.
+        {!canRoles && ' Sem a permissão Gerenciar cargos, ele segue as permissões da categoria.'}
+      </p>
+      {error && <p className="error">{error}</p>}
     </Modal>
   );
 }
