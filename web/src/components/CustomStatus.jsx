@@ -5,6 +5,8 @@ import { openPopout, showError } from '../lib/dialogs.js';
 import { OP, gateway } from '../lib/gateway.js';
 import { useStore } from '../lib/store.js';
 import { STATUS_LABELS, displayName } from '../lib/util.js';
+import { parseCustom } from '../lib/emoji.js';
+import { CustomEmoji } from './Emoji.jsx';
 import EmojiPicker from './EmojiPicker.jsx';
 import { Modal } from './Modal.jsx';
 
@@ -17,11 +19,24 @@ export function CustomStatus({ status, className = '', emojiOnly = false }) {
   if (!status || (!status.text && !status.emoji_name)) return null;
   return (
     <span className={`custom-status ${className}`} title={status.text ?? undefined}>
-      {status.emoji_name && <span className="custom-status-emoji">{status.emoji_name}</span>}
+      <StatusEmoji status={status} />
       {!emojiOnly && status.text && <span className="custom-status-text">{status.text}</span>}
     </span>
   );
 }
+
+// O emoji do status: padrão (caractere) ou personalizado (imagem; se foi excluído, :nome:).
+function StatusEmoji({ status }) {
+  if (!status.emoji_name) return null;
+  if (status.emoji_id) return <CustomEmoji id={status.emoji_id} name={status.emoji_name} className="custom-status-emoji" />;
+  return <span className="custom-status-emoji">{status.emoji_name}</span>;
+}
+
+// Valor do seletor de emojis (caractere ou "nome:id") <-> campos do status.
+const emojiFields = (value) => {
+  const custom = parseCustom(value);
+  return custom ? { emoji_id: custom.id, emoji_name: custom.name } : { emoji_id: null, emoji_name: value ?? null };
+};
 
 export const saveCustomStatus = (customStatus) =>
   api('/users/@me/settings', { method: 'PATCH', body: { custom_status: customStatus } }).catch((e) => showError(e.message));
@@ -41,20 +56,20 @@ export function CustomStatusModal({ close }) {
   const me = useStore((s) => s.user);
   const current = me.custom_status;
   const [text, setText] = useState(current?.text ?? '');
-  const [emoji, setEmoji] = useState(current?.emoji_name ?? null);
+  const [emoji, setEmoji] = useState(current?.emoji_id ? `${current.emoji_name}:${current.emoji_id}` : current?.emoji_name ?? null);
   const [clearAfter, setClearAfter] = useState(current?.expires_at ? 'keep' : 'today');
   const [status, setStatus] = useState(me.status);
 
   const pickEmoji = (e) => openPopout({
     Component: EmojiPicker,
-    props: { onPick: setEmoji, custom: false }, // o status guarda só emojis padrão
+    props: { onPick: setEmoji }, // padrão ou personalizado (de qualquer servidor de que você participa)
     rect: e.currentTarget.getBoundingClientRect(),
     side: 'below',
   });
 
   const save = async () => {
     const expires = clearAfter === 'keep' ? current.expires_at : CLEAR_AFTER.find(([key]) => key === clearAfter)[2]();
-    const value = text.trim() || emoji ? { text: text.trim() || null, emoji_name: emoji, expires_at: expires ? new Date(expires).toISOString() : null } : null;
+    const value = text.trim() || emoji ? { text: text.trim() || null, ...emojiFields(emoji), expires_at: expires ? new Date(expires).toISOString() : null } : null;
     if (status !== me.status) gateway.send(OP.PRESENCE_UPDATE, { status });
     await saveCustomStatus(value);
     close();
@@ -76,7 +91,7 @@ export function CustomStatusModal({ close }) {
         <span className="field-label">O que está acontecendo, {displayName(me)}?</span>
         <div className="custom-status-input">
           <button className="custom-status-emoji-button" aria-label="Escolher emoji" title="Escolher emoji" onClick={pickEmoji}>
-            {emoji ? <span className="custom-status-emoji">{emoji}</span> : <Smile size={20} />}
+            {emoji ? <StatusEmoji status={emojiFields(emoji)} /> : <Smile size={20} />}
           </button>
           <input
             className="input"

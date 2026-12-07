@@ -310,6 +310,29 @@ const migrations = [
       ALTER TABLE invites ADD COLUMN max_uses INTEGER NOT NULL DEFAULT 0;
     `);
   },
+  // 10: conta do Discord vinculada (OAuth2, escopo identify) e contatos do Discord, que aparecem
+  // junto dos amigos e das DMs e abrem a conversa do próprio Discord no app desktop.
+  () => {
+    db.exec(`
+      ALTER TABLE users ADD COLUMN discord_id TEXT;
+      ALTER TABLE users ADD COLUMN discord_username TEXT;
+      ALTER TABLE users ADD COLUMN discord_global_name TEXT;
+      ALTER TABLE users ADD COLUMN discord_avatar TEXT;
+      CREATE UNIQUE INDEX users_by_discord ON users(discord_id) WHERE discord_id IS NOT NULL;
+      CREATE TABLE discord_contacts (
+        user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        discord_id    TEXT NOT NULL,
+        name          TEXT,
+        username      TEXT,
+        global_name   TEXT,
+        avatar        TEXT,
+        dm_channel_id TEXT,
+        created_at    TEXT NOT NULL,
+        opened_at     TEXT,
+        PRIMARY KEY (user_id, discord_id)
+      );
+    `);
+  },
 ];
 
 // Mudanças de esquema rodam com as chaves estrangeiras desligadas (exigência do SQLite
@@ -378,6 +401,19 @@ export const q = {
       bio = '', custom_status = NULL, status = 'online', guild_positions = NULL, guild_folders = NULL,
       disabled_at = NULL, deleted = 1
     WHERE id = ?`),
+  setDiscordLink: db.prepare('UPDATE users SET discord_id = ?, discord_username = ?, discord_global_name = ?, discord_avatar = ? WHERE id = ?'),
+  userByDiscord: db.prepare('SELECT id FROM users WHERE discord_id = ?'),
+  discordContactsOf: db.prepare('SELECT * FROM discord_contacts WHERE user_id = ? ORDER BY created_at'),
+  discordContact: db.prepare('SELECT * FROM discord_contacts WHERE user_id = ? AND discord_id = ?'),
+  countDiscordContacts: db.prepare('SELECT COUNT(*) AS n FROM discord_contacts WHERE user_id = ?'),
+  insertDiscordContact: db.prepare(`
+    INSERT INTO discord_contacts (user_id, discord_id, name, username, global_name, avatar, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`),
+  updateDiscordContact: db.prepare(`
+    UPDATE discord_contacts SET name = ?, username = ?, global_name = ?, avatar = ?, dm_channel_id = ?, opened_at = ?
+    WHERE user_id = ? AND discord_id = ?`),
+  deleteDiscordContact: db.prepare('DELETE FROM discord_contacts WHERE user_id = ? AND discord_id = ?'),
+  deleteDiscordContactsOf: db.prepare('DELETE FROM discord_contacts WHERE user_id = ?'),
   ownedGuilds: db.prepare('SELECT id, name FROM guilds WHERE owner_id = ?'),
   deleteNotesOf: db.prepare('DELETE FROM user_notes WHERE user_id = ?1 OR target_id = ?1'),
   relatedRelationships: db.prepare('SELECT user_id, target_id FROM relationships WHERE user_id = ?1 OR target_id = ?1'),
@@ -608,7 +644,24 @@ export const publicUser = (u, id = u.id) => ({
 });
 
 // O próprio usuário também vê a preferência de status.
-export const privateUser = (u) => ({ ...publicUser(u), status: u.status });
+export const privateUser = (u) => ({ ...publicUser(u), status: u.status, discord: discordAccountOf(u) });
+
+// Conta do Discord vinculada (OAuth2): só os dados públicos do perfil.
+export const discordAccountOf = (u) => (u.discord_id
+  ? { id: u.discord_id, username: u.discord_username, global_name: u.discord_global_name ?? null, avatar: u.discord_avatar ?? null }
+  : null);
+
+// Contato do Discord no formato que o app usa (id = id do usuário no Discord).
+export const toDiscordContact = (c) => ({
+  id: c.discord_id,
+  name: c.name ?? null,
+  username: c.username ?? null,
+  global_name: c.global_name ?? null,
+  avatar: c.avatar ?? null,
+  dm_channel_id: c.dm_channel_id ?? null,
+  created_at: c.created_at,
+  opened_at: c.opened_at ?? null,
+});
 
 // Pastas da barra de servidores: [{ id, name, color, guild_ids }], como guild_folders no Discord.
 export const guildFoldersOf = (u) => JSON.parse(u.guild_folders ?? '[]');

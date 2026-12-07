@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import {
   CHANNEL_CATEGORY, CHANNEL_DM, CHANNEL_GROUP_DM, CHANNEL_THREAD, CHANNEL_VOICE, REL, guildFoldersOf, messagePayload, privateUser, publicUser, q, toChannel,
-  toEmoji, toOverwrite, toThread,
+  toDiscordContact, toEmoji, toOverwrite, toThread,
 } from './db.js';
 import { P, computeOverwrites, computePermissions, has, highestPosition } from './permissions.js';
 import { snowflake } from './snowflake.js';
@@ -87,7 +87,7 @@ export function presenceOf(userId) {
   const status = statusOf(userId);
   const custom = status === 'offline' ? null : customStatusOf(q.userById.get(userId));
   const activities = custom
-    ? [{ type: 4, name: 'Custom Status', state: custom.text || null, emoji: custom.emoji_name ? { name: custom.emoji_name } : null }]
+    ? [{ type: 4, name: 'Custom Status', state: custom.text || null, emoji: custom.emoji_name ? { name: custom.emoji_name, ...(custom.emoji_id && { id: custom.emoji_id }) } : null }]
     : [];
   return { user_id: userId, status, activities };
 }
@@ -471,6 +471,7 @@ function handleIdentify(ws, d) {
       guild_folders: guildFoldersOf(user),
       custom_status: customStatusOf(user),
     },
+    discord_contacts: q.discordContactsOf.all(user.id).map(toDiscordContact),
     notes: Object.fromEntries(q.notesOf.all(user.id).map((n) => [n.target_id, n.note])),
     guilds: q.guildsOf.all(user.id).map((g) => buildGuild(g, user.id)),
     relationships,

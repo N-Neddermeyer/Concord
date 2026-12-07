@@ -7,6 +7,7 @@ import { REL, navigate, openLayer, useStore } from '../lib/store.js';
 import { displayName, formatShortDate, snowflakeTime } from '../lib/util.js';
 import Avatar, { GuildIcon } from './Avatar.jsx';
 import { CustomStatus, useCustomStatus } from './CustomStatus.jsx';
+import { DiscordLogo } from './Discord.jsx';
 import { Modal } from './Modal.jsx';
 import { openDm } from './UserPopout.jsx';
 
@@ -188,6 +189,17 @@ export function UserProfileModal({ close, userId: initialId, guildId }) {
                   {joinedAt && <><span className="profile-since-dot" /><span title={`Em ${guilds[guildId]?.name}`}>{guilds[guildId]?.name}: {formatShortDate(joinedAt)}</span></>}
                 </p>
               </section>
+              {profile?.connected_accounts?.length > 0 && (
+                <section>
+                  <h3>Conexões</h3>
+                  {profile.connected_accounts.map((a) => (
+                    <div key={a.type} className="profile-connection">
+                      <DiscordLogo size={20} />
+                      <span><b>{a.global_name ?? a.username}</b> <span className="muted">@{a.username}</span></span>
+                    </div>
+                  ))}
+                </section>
+              )}
               {!isMe && (
                 <section>
                   <h3>Nota</h3>

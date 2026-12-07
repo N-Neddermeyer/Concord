@@ -1,10 +1,12 @@
 import { Phone, Plus, Users, X } from 'lucide-react';
 import { api } from '../lib/api.js';
-import { confirmDialog, openModal, showError } from '../lib/dialogs.js';
+import { confirmDialog, openMenu, openModal, pointRect, showError } from '../lib/dialogs.js';
 import { HOME, REL, dispatch, dmRecipient, isPrivate, navigate, privateChannelName, useStore } from '../lib/store.js';
-import { compareIds, displayName } from '../lib/util.js';
+import { closeDiscordDm, contactAsUser, contactName, contactTime, discordKey, openDiscordContact, removeDiscordContact } from '../lib/discord.js';
+import { displayName, snowflakeTime } from '../lib/util.js';
 import Avatar, { GroupIcon } from './Avatar.jsx';
 import { CustomStatus } from './CustomStatus.jsx';
+import { DiscordLogo } from './Discord.jsx';
 import { NewDmModal, QuickSwitcher } from './modals.jsx';
 import { openDm, openGroup } from './UserPopout.jsx';
 
@@ -17,11 +19,18 @@ export default function PrivateSidebar({ activeChannelId }) {
   const calls = useStore((s) => s.calls);
   const activities = useStore((s) => s.activities);
   const state = useStore((s) => s);
+  const discordContacts = useStore((s) => s.discordContacts);
 
   const pending = Object.values(relationships).filter((r) => r.type === REL.INCOMING).length;
-  const dms = Object.values(channels)
-    .filter((c) => isPrivate(c) && (!closedDms[c.id] || c.id === activeChannelId))
-    .sort((a, b) => compareIds(b.last_message_id ?? b.id, a.last_message_id ?? a.id));
+  // DMs do app e contatos do Discord na mesma lista, do mais recente para o mais antigo.
+  const dms = [
+    ...Object.values(channels)
+      .filter((c) => isPrivate(c) && (!closedDms[c.id] || c.id === activeChannelId))
+      .map((c) => ({ key: c.id, channel: c, time: Date.parse(snowflakeTime(c.last_message_id ?? c.id)) })),
+    ...Object.values(discordContacts)
+      .filter((c) => !closedDms[discordKey(c.id)] || discordKey(c.id) === activeChannelId)
+      .map((c) => ({ key: discordKey(c.id), contact: c, time: contactTime(c) })),
+  ].sort((a, b) => b.time - a.time);
 
   return (
     <>
@@ -42,7 +51,8 @@ export default function PrivateSidebar({ activeChannelId }) {
           </button>
         </div>
 
-        {dms.map((c) => {
+        {dms.map(({ key, channel: c, contact }) => {
+          if (contact) return <DiscordItem key={key} contact={contact} active={key === activeChannelId} />;
           if (c.type === 3) return <GroupItem key={c.id} channel={c} active={c.id === activeChannelId} mentions={mentions[c.id]} inCall={!!calls[c.id]} name={privateChannelName(state, c)} />;
           const user = dmRecipient(state, c);
           const status = presences[user.id] ?? 'offline';
@@ -65,6 +75,36 @@ export default function PrivateSidebar({ activeChannelId }) {
         })}
       </div>
     </>
+  );
+}
+
+// Contato do Discord: igual a uma DM, com a logo do Discord ao lado do nome.
+function DiscordItem({ contact, active }) {
+  const user = contactAsUser(contact);
+  const menu = (e) => {
+    e.preventDefault();
+    openMenu({
+      rect: pointRect(e),
+      side: 'right',
+      items: [
+        { label: 'Fechar MD', onClick: () => closeDiscordDm(contact.id) },
+        { separator: true },
+        { label: 'Remover contato', danger: true, onClick: () => removeDiscordContact(contact.id) },
+      ],
+    });
+  };
+  return (
+    <div className={`dm-item${active ? ' active' : ''}`} onContextMenu={menu}>
+      <button className="dm-main" onClick={() => openDiscordContact(contact.id)}>
+        <Avatar user={user} size={32} />
+        <span className="dm-text">
+          <span className="dm-name">{contactName(contact)} <DiscordLogo size={14} /></span>
+        </span>
+      </button>
+      <button className="dm-close" aria-label="Fechar MD" onClick={() => closeDiscordDm(contact.id)}>
+        <X size={16} />
+      </button>
+    </div>
   );
 }
 

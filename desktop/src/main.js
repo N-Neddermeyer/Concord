@@ -5,6 +5,7 @@ const { app, BrowserWindow, Menu, Tray, desktopCapturer, ipcMain, nativeImage, s
 const { fork, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { registerDiscord } = require('./discord-view.js');
 
 // Endereço do servidor: CLONE_URL > o escolhido na tela de conexão (server.json no perfil) >
 // o gravado no build do instalador (cloneServerUrl) > local. Assim, se o IP do servidor mudar,
@@ -393,6 +394,8 @@ function registerIpc() {
   });
   on('CLONE_SCREEN_SELECT', (id) => (pendingScreenSource = typeof id === 'string' ? id : null));
   on('CLONE_PTT_SET_KEY', (vk) => watchPttKey(vk));
+  // Conversas do Discord de verdade (webview) e vincular a conta (OAuth2).
+  registerDiscord({ getMainWindow: () => mainWindow, appOrigin: APP_URL.origin, on, handle });
 
   // Tela de conexão (splash): trocar o servidor ou sair.
   const fromSplash = (event) => splashWindow && event.sender === splashWindow.webContents;

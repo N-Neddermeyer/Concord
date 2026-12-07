@@ -1,0 +1,31 @@
+/*
+ * Tema injetado no site do Discord quando ele abre dentro do app (discord-view.js).
+ * Deixa só a conversa: some a barra de servidores e a coluna de canais/DMs (o app já tem as dele).
+ *
+ * O Discord gera nomes de classe com um sufixo que muda a cada versão (ex.: "guilds_c48ade"), por
+ * isso os seletores usam só o começo do nome. Se depois de uma atualização do Discord a barra de
+ * servidores voltar a aparecer, é aqui que se ajusta (Ctrl+Shift+I na conversa abre o DevTools dela).
+ */
+
+/* Barra de servidores (esquerda) */
+nav[class^="guilds_"],
+nav[class*=" guilds_"],
+[class^="guilds_"],
+[class*=" guilds_"] {
+  display: none !important;
+}
+
+/* Coluna de canais / mensagens diretas, com o painel do usuário embaixo */
+[class^="sidebar_"],
+[class*=" sidebar_"],
+[class^="sidebarList_"],
+[class*=" sidebarList_"] {
+  display: none !important;
+}
+
+/* Sem a coluna, a conversa ocupa a largura toda, sem a borda arredondada */
+[class^="page_"],
+[class*=" page_"] {
+  border-radius: 0 !important;
+  border-left: 0 !important;
+}

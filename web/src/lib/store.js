@@ -40,6 +40,7 @@ const initialState = () => ({
   // Estado local (salvo por usuário neste dispositivo).
   readStates: {}, // channelId -> id da última mensagem lida
   mentions: {}, // channelId -> menções não lidas (toda mensagem de DM conta)
+  discordContacts: {}, // id do Discord -> contato do Discord (lib/discord.js); a DM dele é 'discord:<id>'
   closedDms: {}, // channelId -> true (DM fechada na lista até chegar mensagem nova)
   nav: { guildId: HOME, channels: {} }, // canal escolhido por servidor (HOME -> DM ou null = Amigos)
   collapsed: {}, // id da categoria -> true (recolhida)
@@ -202,7 +203,7 @@ export const isThread = (channel) => channel?.type === 11;
 // Status personalizado vindo da presença (atividade tipo 4 do Discord).
 function customStatusOf(presence) {
   const activity = presence.activities?.find((a) => a.type === 4);
-  return activity ? { text: activity.state ?? null, emoji_name: activity.emoji?.name ?? null } : null;
+  return activity ? { text: activity.state ?? null, emoji_id: activity.emoji?.id ?? null, emoji_name: activity.emoji?.name ?? null } : null;
 }
 
 const isMention = (s, m) => {
@@ -236,6 +237,7 @@ function reduce(s, { type, d }) {
         guildPositions: d.user_settings?.guild_positions ?? [],
         guildFolders: d.user_settings?.guild_folders ?? [],
         notes: d.notes ?? {},
+        discordContacts: Object.fromEntries((d.discord_contacts ?? []).map((c) => [c.id, c])),
       };
       next.user = { ...d.user, custom_status: d.user_settings?.custom_status ?? null };
       next.users = { [d.user.id]: next.user };
@@ -357,6 +359,13 @@ function reduce(s, { type, d }) {
     case 'USER_UPDATE':
       if (d.id === s.user.id) return { ...s, user: { ...s.user, ...d }, users: { ...s.users, [d.id]: { ...s.users[d.id], ...d } } };
       return { ...s, users: { ...s.users, [d.id]: d } };
+
+    case 'DISCORD_CONTACT_CREATE':
+    case 'DISCORD_CONTACT_UPDATE':
+      return { ...s, discordContacts: { ...s.discordContacts, [d.id]: d } };
+
+    case 'DISCORD_CONTACT_DELETE':
+      return { ...s, discordContacts: without(s.discordContacts, d.id) };
 
     case 'USER_SETTINGS_UPDATE': {
       const { guild_positions: positions, guild_folders: folders, ...settings } = d;

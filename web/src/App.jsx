@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import Auth from './components/Auth.jsx';
 import ChannelSidebar from './components/ChannelSidebar.jsx';
 import Chat, { NoTextChannel } from './components/Chat.jsx';
+import { DiscordConversation } from './components/Discord.jsx';
 import FriendsPage from './components/FriendsPage.jsx';
 import GroupMembers from './components/GroupMembers.jsx';
 import GuildBar from './components/GuildBar.jsx';
@@ -21,6 +22,7 @@ import VoiceChannelView from './components/VoiceChannelView.jsx';
 import { token } from './lib/api.js';
 import { firstTextChannel } from './lib/channels.js';
 import { closeAllModals, hasOpenModal, openModal } from './lib/dialogs.js';
+import { contactName, discordIdOf } from './lib/discord.js';
 import { gateway } from './lib/gateway.js';
 import { HOME, dispatch, privateChannelName, useStore } from './lib/store.js';
 import { displayName } from './lib/util.js';
@@ -116,7 +118,10 @@ function Main({ onLogout, onToken }) {
 
   // Canal aberto: o escolhido por último (texto ou voz), se ainda existir; senão o primeiro de texto.
   let channelId = nav.channels[guildId] ?? null;
-  if (channelId && !channels[channelId]) channelId = null;
+  // DM com um contato do Discord ('discord:<id>'): abre o site do Discord nesta área.
+  const discordContactId = isHome ? discordIdOf(channelId) : null;
+  const discordContact = discordContactId ? state.discordContacts[discordContactId] : null;
+  if (channelId && !channels[channelId] && !discordContact) channelId = null;
   if (!isHome && !channelId) channelId = firstTextChannel(channels, guildId)?.id ?? null;
   if (!isHome && ![0, 2, 11].includes(channels[channelId]?.type)) channelId = null;
 
@@ -127,7 +132,7 @@ function Main({ onLogout, onToken }) {
   const searchOpen = !!search && (isHome ? !!channel && search.channelId === channelId : search.guildId === guildId);
   const paneOpen = !searchOpen && !!threadPane && !!channel && threadPane.channelId === channelId;
   const title = isHome
-    ? (channel ? privateChannelName(state, channel) : 'Amigos')
+    ? (channel ? privateChannelName(state, channel) : discordContact ? contactName(discordContact) : 'Amigos')
     : guilds[guildId].name;
 
   useEffect(() => {
@@ -151,7 +156,8 @@ function Main({ onLogout, onToken }) {
         </div>
 
         <div className="main-content">
-          {isHome && !channel && <FriendsPage />}
+          {isHome && !channel && !discordContact && <FriendsPage />}
+          {discordContact && <DiscordConversation key={discordContactId} contactId={discordContactId} />}
           {channel && !isVoice && <Chat key={channelId} channelId={channelId} />}
           {isVoice && <VoiceChannelView key={channelId} channelId={channelId} />}
           {!isHome && !channel && <NoTextChannel />}

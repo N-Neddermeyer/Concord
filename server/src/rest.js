@@ -5,7 +5,7 @@ import express, { Router } from 'express';
 import { hashPassword, newToken, verifyPassword } from './auth.js';
 import {
   ATTACHMENTS_DIR, CHANNEL_CATEGORY, CHANNEL_DM, CHANNEL_GROUP_DM, CHANNEL_TEXT, CHANNEL_THREAD, CHANNEL_VOICE, MSG, REL, db, loadMessages,
-  messagePayload, privateUser, publicUser, q, toChannel, toEmoji, toOverwrite, toThread,
+  discordAccountOf, messagePayload, privateUser, publicUser, q, toChannel, toEmoji, toOverwrite, toThread,
 } from './db.js';
 import { linkTargets, previewsEnabled, sniffImage, unfurl } from './embeds.js';
 import {
@@ -36,6 +36,7 @@ import {
   syncChannels,
   toRole,
 } from './gateway.js';
+import { registerDiscord } from './discord.js';
 import { iceServersFor } from './ice.js';
 import {
   ALL_PERMISSIONS, CHANNEL_PERMISSIONS, DEFAULT_PERMISSIONS, OVERWRITE_MEMBER, OVERWRITE_ROLE, P, has,
@@ -64,6 +65,7 @@ const now = () => new Date().toISOString();
 class HttpError extends Error {
   constructor(status, message, extra) {
     super(message);
+    this.name = 'HttpError';
     this.status = status;
     this.extra = extra;
   }
@@ -233,6 +235,8 @@ api.post('/users/@me/delete', (req, res) => {
   }
   for (const r of q.relatedRelationships.all(me.id)) removeRelationship(r.user_id, r.target_id);
   q.deleteNotesOf.run(me.id);
+  q.setDiscordLink.run(null, null, null, null, me.id);
+  q.deleteDiscordContactsOf.run(me.id);
   const updated = q.userById.get(me.id);
   dispatchToUsers([...relatedUserIds(me.id)].filter((id) => id !== me.id), 'USER_UPDATE', publicUser(updated));
   res.status(204).end();
@@ -346,6 +350,8 @@ api.get('/users/:userId/profile', (req, res) => {
   const isMe = target.id === req.user.id;
   res.json({
     user: publicUser(target),
+    // Conexões do perfil, como no Discord (aqui só o Discord vinculado).
+    connected_accounts: target.discord_id ? [{ type: 'discord', ...discordAccountOf(target) }] : [],
     mutual_guilds: isMe ? [] : q.mutualGuilds.all(target.id, req.user.id).map((g) => ({ id: g.id, nick: g.nick ?? null })),
     mutual_friends: isMe ? [] : q.mutualFriends.all(req.user.id, target.id).map((r) => publicUser(q.userById.get(r.id))),
   });
@@ -681,20 +687,27 @@ api.delete('/users/@me/guilds/:guildId', (req, res) => {
 const MAX_CUSTOM_STATUS = 128;
 const statusTimers = new Map(); // userId -> timer do vencimento
 
-function parseCustomStatus(raw) {
+function parseCustomStatus(raw, userId) {
   if (raw === null) return null;
   if (typeof raw !== 'object') fail(400, 'Status personalizado inválido.');
   const text = String(raw.text ?? '').trim();
   if (text.length > MAX_CUSTOM_STATUS) fail(400, `O status pode ter no máximo ${MAX_CUSTOM_STATUS} caracteres.`);
-  const emoji = raw.emoji_name ? String(raw.emoji_name) : null;
-  if (emoji && (emoji.length > 32 || !EMOJI.test(emoji))) fail(400, 'Emoji inválido.');
+  let emoji = raw.emoji_name ? String(raw.emoji_name) : null;
+  let emojiId = null;
+  if (raw.emoji_id) {
+    // Emoji personalizado (emoji_id + emoji_name, como no Discord): de um servidor de que a pessoa participa.
+    const custom = q.emoji.get(String(raw.emoji_id));
+    if (!custom || !q.member.get(custom.guild_id, userId)) fail(400, 'Emoji inválido.');
+    emojiId = custom.id;
+    emoji = custom.name;
+  } else if (emoji && (emoji.length > 32 || !EMOJI.test(emoji))) fail(400, 'Emoji inválido.');
   let expires = null;
   if (raw.expires_at) {
     expires = new Date(raw.expires_at);
     if (Number.isNaN(expires.getTime()) || expires.getTime() <= Date.now()) fail(400, 'Data de expiração inválida.');
     expires = expires.toISOString();
   }
-  return text || emoji ? { text: text || null, emoji_name: emoji, expires_at: expires } : null;
+  return text || emoji ? { text: text || null, emoji_id: emojiId, emoji_name: emoji, expires_at: expires } : null;
 }
 
 function scheduleStatusExpiry(userId, custom) {
@@ -760,7 +773,7 @@ api.patch('/users/@me/settings', (req, res) => {
     update.guild_positions = [...new Set(positions.map(String))].filter((id) => mine.has(id));
   }
   if (body.guild_folders !== undefined) update.guild_folders = parseFolders(body.guild_folders, mine);
-  if (body.custom_status !== undefined) update.custom_status = parseCustomStatus(body.custom_status);
+  if (body.custom_status !== undefined) update.custom_status = parseCustomStatus(body.custom_status, req.user.id);
 
   if (update.guild_positions) q.setGuildPositions.run(JSON.stringify(update.guild_positions), req.user.id);
   if (update.guild_folders) q.setGuildFolders.run(JSON.stringify(update.guild_folders), req.user.id);
@@ -1984,7 +1997,11 @@ api.delete('/channels/:channelId/messages/:messageId/reactions/:emoji/@me', (req
 });
 
 // Erros lançados com fail() viram respostas JSON; o resto segue para o handler geral.
+// Discord de verdade: vincular a conta (OAuth2) e contatos do Discord.
+registerDiscord(api);
+
 api.use((err, _req, res, next) => {
-  if (err instanceof HttpError) return res.status(err.status).json({ message: err.message, ...err.extra });
+  // HttpError daqui ou de outros módulos (discord.js).
+  if (err instanceof HttpError || err?.name === 'HttpError') return res.status(err.status).json({ message: err.message, ...err.extra });
   next(err);
 });

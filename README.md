@@ -73,6 +73,26 @@ público do Google (`stun:stun.l.google.com:19302`) também funciona, mas revela
 Clicando em **Voz conectada** (painel de baixo), "Conexão de voz" mostra por pessoa se a conexão é
 direta, por STUN ou retransmitida pelo TURN, e o ping.
 
+### Discord de verdade (opcional)
+
+Vincular a conta do Discord e conversar com contatos do Discord pelo app desktop. Sem as variáveis
+abaixo, a página Conexões avisa que a integração não está configurada; o resto do app não muda.
+
+1. Em <https://discord.com/developers/applications>, crie um aplicativo. Em **OAuth2**, copie o
+   *Client ID* e o *Client Secret* e adicione o *Redirect* `http://127.0.0.1:3001/discord/callback`
+   (troque pelo endereço do seu servidor, se for outro).
+2. Opcional: em **Bot**, gere um token. Com ele, ao adicionar um contato pelo ID, o nome e o avatar
+   vêm do Discord; sem ele, você digita o nome do contato.
+3. Suba o servidor com as variáveis:
+
+| Variável | O que é |
+| --- | --- |
+| `DISCORD_CLIENT_ID` + `DISCORD_CLIENT_SECRET` | Do aplicativo (OAuth2). Ficam só no servidor. |
+| `DISCORD_REDIRECT_URI` | Opcional. Padrão: `<endereço do servidor>/discord/callback`; precisa ser igual ao cadastrado no portal. |
+| `DISCORD_BOT_TOKEN` | Opcional. Só para buscar nome e avatar dos contatos (`GET /users/{id}`). |
+
+No PowerShell, por exemplo: `$env:DISCORD_CLIENT_ID="…"; $env:DISCORD_CLIENT_SECRET="…"; npm start`.
+
 ## O que tem
 
 - **App desktop**: janela sem moldura com barra de título própria (minimizar/maximizar/fechar),
@@ -178,8 +198,20 @@ direta, por STUN ou retransmitida pelo TURN, e o ping.
   passa a ter controle total, todos veem a coroa mudar na hora e a troca fica no registro de auditoria.
 - **Configurações do canal e da categoria**: nome, tópico, modo lento, restrição de idade,
   Permissões, excluir.
+- **Discord de verdade** (opcional, veja "Discord de verdade" acima):
+  - *Conexões* (Configurações de usuário): "Vincular" abre a autorização oficial do Discord (OAuth2,
+    só o escopo `identify`). Fica guardado o id, o nome e o avatar; o token do Discord é revogado na
+    hora. O perfil mostra a conexão, como no Discord.
+  - *Contatos do Discord*: em Amigos > Adicionar amigo, pelo ID do usuário no Discord. Aparecem em
+    Amigos > Todos e em Mensagens diretas junto dos demais, com a logo do Discord ao lado do nome
+    (sem status: o Discord não informa). Clique direito/"⋮": editar nome, atualizar, remover.
+  - *Conversa*: no app desktop, abrir o contato mostra o site do Discord na área do chat (sessão
+    própria e salva: entra uma vez, com QR code ou senha, e o login fica no app). Na primeira vez abre
+    o perfil da pessoa ("Enviar mensagem"); depois, direto a DM. Barra de servidores e coluna de
+    canais do Discord ficam escondidas (`desktop/src/discord-theme.css`). "Sair do Discord" em
+    Conexões apaga essa sessão. No navegador, o contato abre o Discord em outra aba.
 - **Status**: Online, Ausente, Não perturbe (silencia notificações), Invisível. Status personalizado
-  (emoji e texto, "Limpar após" hoje / 4 horas / 1 hora / 30 minutos / não limpar) no menu do painel do
+  (emoji padrão ou personalizado de um servidor seu, e texto; "Limpar após" hoje / 4 horas / 1 hora / 30 minutos / não limpar) no menu do painel do
   usuário; aparece na lista de membros, nas DMs, nos amigos e no perfil, e some quando a pessoa está
   offline ou invisível.
 - **Perfil**: popout com status personalizado, nota e "Ver perfil completo" (também clicando no avatar,
@@ -220,6 +252,8 @@ configurações e modais; no desktop, `Ctrl+R` recarrega, `Ctrl+Shift+I` abre o 
 |---|---|
 | `desktop/src/main.js` — processo principal do Electron | `app.asar` (janela, bandeja, IPC `DISCORD_*`) |
 | `desktop/src/preload.js` — `window.CloneNative` | `window.DiscordNative` via contextBridge |
+| `desktop/src/discord-view.js` — o site do Discord numa `WebContentsView` (sessão `persist:discord`) | — |
+| `server/src/discord.js` — OAuth2 (`identify`) e contatos do Discord | OAuth2 / Connections |
 | `server/src/rest.js` — REST em `/api` | `discord.com/api/v9` |
 | `server/src/gateway.js` — WebSocket `/gateway`, ops 0/1/2/3/4/10/11 | `wss://gateway.discord.gg` com os mesmos opcodes |
 | `READY`, `GUILD_*`, `CHANNEL_*`, `MESSAGE_*`, `RELATIONSHIP_*`, `PRESENCE_UPDATE`… | mesmos nomes de eventos |
@@ -245,6 +279,14 @@ Só imagem, vídeo e áudio abrem no navegador; os demais tipos são sempre serv
 
 ## Limitações conhecidas
 
+- Discord de verdade: a lista de amigos do Discord não é importada (o OAuth do Discord só libera
+  `relationships.read` com aprovação; ler pela sessão logada seria "self-bot", proibido nos Termos
+  e com risco de banimento). Por isso os contatos entram pelo ID e não têm status. O tema que esconde
+  partes do site do Discord é uma modificação visual do cliente, que os Termos do Discord não permitem
+  (é tolerada na prática, como o BetterDiscord, mas o risco existe); ele usa os nomes de classe do
+  Discord, que mudam com as atualizações, e pode parar de esconder algo até ser ajustado. Menus e
+  janelas do app escondem a conversa do Discord enquanto estão abertos (a view nativa fica por cima).
+
 - Excluir a conta é na hora (sem os 14 dias do Discord para desistir).
 - Sem logo própria por enquanto: o botão de início usa um ícone genérico e a bandeja um círculo.
 - Voz P2P em malha: boa para poucas pessoas na mesma rede. Para mais gente, troque por um SFU (LiveKit, mediasoup).
@@ -252,8 +294,7 @@ Só imagem, vídeo e áudio abrem no navegador; os demais tipos são sempre serv
 - Pressione para falar fora de foco: só no Windows, e pode não detectar a tecla quando o app em foco
   roda como administrador (o mesmo problema do Discord; não testado aqui). Atalho de uma tecla só,
   sem combinações.
-- Blocos de código sem cores de sintaxe. Emojis personalizados não entram no status personalizado,
-  e dois emojis com o mesmo nome em servidores diferentes: `:nome:` usa o do servidor atual (ou o
+- Blocos de código sem cores de sintaxe. Dois emojis com o mesmo nome em servidores diferentes: `:nome:` usa o do servidor atual (ou o
   primeiro da barra); escolher pelo seletor não desfaz o empate.
 - Prévias de links: sem player de vídeo (YouTube etc. viram cartão com a imagem) e sem prévias de
   sites da rede local. Ficam guardadas na mensagem; editar o texto busca de novo.

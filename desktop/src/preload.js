@@ -26,6 +26,20 @@ contextBridge.exposeInMainWorld('CloneNative', {
     getSources: () => ipcRenderer.invoke('CLONE_SCREEN_GET_SOURCES'),
     select: (id) => ipcRenderer.send('CLONE_SCREEN_SELECT', String(id)),
   },
+  // Discord de verdade: a conversa abre o site do Discord sobre a área do chat (rect em px CSS).
+  discord: {
+    authorize: (url) => ipcRenderer.invoke('CLONE_DISCORD_AUTHORIZE', String(url)),
+    show: (key, url, rect) => ipcRenderer.send('CLONE_DISCORD_SHOW', { key: String(key), url: String(url), rect }),
+    setBounds: (rect) => ipcRenderer.send('CLONE_DISCORD_BOUNDS', rect),
+    hide: () => ipcRenderer.send('CLONE_DISCORD_HIDE'),
+    reload: () => ipcRenderer.send('CLONE_DISCORD_RELOAD'),
+    logout: () => ipcRenderer.invoke('CLONE_DISCORD_LOGOUT'),
+    onNavigate: (callback) => {
+      const listener = (_event, url) => callback(String(url));
+      ipcRenderer.on('CLONE_DISCORD_NAVIGATED', listener);
+      return () => ipcRenderer.removeListener('CLONE_DISCORD_NAVIGATED', listener);
+    },
+  },
   // Pressione para falar: a tecla (código virtual do Windows, ou null para parar) é lida fora de foco.
   ptt: {
     setKey: (vk) => ipcRenderer.send('CLONE_PTT_SET_KEY', vk === null ? null : Number(vk)),

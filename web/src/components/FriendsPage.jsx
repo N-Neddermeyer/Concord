@@ -1,12 +1,16 @@
 import { Check, EllipsisVertical, MessageCircle, Search, UserX, Users, Volume2, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../lib/api.js';
-import { confirmDialog, openMenu, openPopout, showError } from '../lib/dialogs.js';
+import { askText, confirmDialog, openMenu, openPopout, showError } from '../lib/dialogs.js';
 import { REL, useStore } from '../lib/store.js';
 import { STATUS_LABELS, displayName } from '../lib/util.js';
 import Avatar from './Avatar.jsx';
 import { CustomStatus } from './CustomStatus.jsx';
 import { openDm } from './UserPopout.jsx';
+import { AddDiscordContact, DiscordLogo } from './Discord.jsx';
+import {
+  contactAsUser, contactName, discordKey, openDiscordContact, refreshDiscordContact, removeDiscordContact, renameDiscordContact,
+} from '../lib/discord.js';
 import { openProfile } from './UserProfile.jsx';
 
 const TABS = [
@@ -40,7 +44,7 @@ export default function FriendsPage() {
         </nav>
       </header>
       <div className="friends-body">
-        <section className="friends-main">{tab === 'add' ? <AddFriend /> : <FriendList tab={tab} />}</section>
+        <section className="friends-main">{tab === 'add' ? <><AddFriend /><AddDiscordContact /></> : <FriendList tab={tab} />}</section>
         <ActiveNow />
       </div>
     </div>
@@ -102,6 +106,13 @@ function FriendList({ tab }) {
     .map(([id, r]) => ({ id, type: r.type, user: users[id] }))
     .filter(({ user }) => `${user.username} ${user.global_name ?? ''}`.toLowerCase().includes(query.toLowerCase()))
     .sort((a, b) => displayName(a.user).localeCompare(displayName(b.user)));
+  const contacts = useStore((s) => s.discordContacts);
+  const discordRows = tab === 'all'
+    ? Object.values(contacts)
+      .filter((c) => `${c.name ?? ''} ${c.global_name ?? ''} ${c.username ?? ''}`.toLowerCase().includes(query.toLowerCase()))
+      .map((c) => ({ id: discordKey(c.id), discord: c, user: contactAsUser(c) }))
+    : [];
+  const shown = [...rows, ...discordRows].sort((a, b) => displayName(a.user).localeCompare(displayName(b.user)));
 
   const title = { online: 'Online', all: 'Todos os amigos', pending: 'Pendente', blocked: 'Bloqueado' }[tab];
   const empty = {
@@ -145,10 +156,10 @@ function FriendList({ tab }) {
         <input placeholder="Buscar" value={query} onChange={(e) => setQuery(e.target.value)} />
         <Search size={18} />
       </div>
-      <h3 className="friends-count">{title} — {rows.length}</h3>
-      {rows.length === 0 && <div className="friends-empty">{empty}</div>}
+      <h3 className="friends-count">{title} — {shown.length}</h3>
+      {shown.length === 0 && <div className="friends-empty">{empty}</div>}
       <div className="friend-rows">
-        {rows.map((row) => (
+        {shown.map((row) => (row.discord ? <DiscordFriendRow key={row.id} contact={row.discord} /> : (
           <div
             key={row.id}
             className="friend-row"
@@ -214,9 +225,61 @@ function FriendList({ tab }) {
               )}
             </div>
           </div>
-        ))}
+        )))}
       </div>
     </>
+  );
+}
+
+// Contato do Discord na lista de amigos: só as informações, com a logo do Discord ao lado do nome.
+function DiscordFriendRow({ contact }) {
+  const user = contactAsUser(contact);
+  const name = contactName(contact);
+  const rename = async () => {
+    const value = await askText({ title: 'Editar nome do contato', label: 'Nome', initial: contact.name ?? '', confirmLabel: 'Salvar', maxLength: 32 });
+    if (value !== null && value !== undefined) renameDiscordContact(contact.id, value.trim() || null);
+  };
+  const remove = async () => {
+    const ok = await confirmDialog({
+      title: `Remover '${name}'`,
+      body: `Remover ${name} dos seus contatos do Discord? A conversa no Discord continua lá.`,
+      confirmLabel: 'Remover contato',
+      danger: true,
+    });
+    if (ok) removeDiscordContact(contact.id);
+  };
+  return (
+    <div className="friend-row" onClick={() => openDiscordContact(contact.id)}>
+      <span className="friend-identity">
+        <Avatar user={user} size={32} />
+        <span className="friend-text">
+          <span className="friend-name">{name} <DiscordLogo size={14} />{contact.username && <span className="friend-username">{contact.username}</span>}</span>
+        </span>
+      </span>
+      <div className="friend-actions" onClick={(e) => e.stopPropagation()}>
+        <button className="round-button" aria-label="Enviar mensagem" title="Enviar mensagem" onClick={() => openDiscordContact(contact.id)}>
+          <MessageCircle size={20} />
+        </button>
+        <button
+          className="round-button"
+          aria-label="Mais"
+          title="Mais"
+          onClick={(e) => openMenu({
+            rect: e.currentTarget.getBoundingClientRect(),
+            side: 'below',
+            items: [
+              { label: 'Editar nome', onClick: rename },
+              { label: 'Atualizar nome e avatar', onClick: () => refreshDiscordContact(contact.id) },
+              { label: 'Copiar ID do Discord', onClick: () => navigator.clipboard.writeText(contact.id) },
+              { separator: true },
+              { label: 'Remover contato', danger: true, onClick: remove },
+            ],
+          })}
+        >
+          <EllipsisVertical size={20} />
+        </button>
+      </div>
+    </div>
   );
 }
 

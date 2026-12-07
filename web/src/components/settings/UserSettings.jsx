@@ -10,6 +10,7 @@ import { closeLayer, openLayer, useStore } from '../../lib/store.js';
 import { displayName } from '../../lib/util.js';
 import { cameraConstraints, levelOf, micConstraints } from '../../lib/voice.js';
 import Avatar from '../Avatar.jsx';
+import { Connections } from '../Discord.jsx';
 import { ChangePasswordModal, ChangeUsernameModal, LeaveAccountModal } from '../modals.jsx';
 import { ProfileCard } from '../UserPopout.jsx';
 import { VideoTrack } from '../VideoCall.jsx';
@@ -25,6 +26,7 @@ export default function UserSettings({ section = 'account', onLogout, onToken })
     { header: 'Configurações de usuário' },
     { id: 'account', label: 'Minha conta' },
     { id: 'profiles', label: 'Perfis' },
+    { id: 'connections', label: 'Conexões' },
     { separator: true },
     { header: 'Configurações do aplicativo' },
     { id: 'appearance', label: 'Aparência' },
@@ -37,7 +39,7 @@ export default function UserSettings({ section = 'account', onLogout, onToken })
     { note: <AppInfo /> },
   ];
 
-  const Page = { account: Account, profiles: Profiles, appearance: Appearance, voice: VoiceSettings, notifications: Notifications, keybinds: Keybinds }[section] ?? Account;
+  const Page = { account: Account, profiles: Profiles, connections: Connections, appearance: Appearance, voice: VoiceSettings, notifications: Notifications, keybinds: Keybinds }[section] ?? Account;
   return (
     <SettingsLayout items={items} current={section} onSelect={(id) => openLayer({ type: 'user', section: id })} onClose={closeLayer}>
       <Page onToken={onToken} onLogout={onLogout} />
