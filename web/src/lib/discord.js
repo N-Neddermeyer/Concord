@@ -15,11 +15,13 @@ export const discordNative = native?.discord ?? null;
 
 const COLORS = ['#5865f2', '#757e8a', '#3ba55c', '#faa61a', '#ed4245', '#eb459e'];
 
-// Avatar do CDN do Discord; sem avatar, a cor padrão do Discord pelo id (como os avatares padrão).
-export function discordAvatarUrl(id, hash, size = 128) {
+// Foto do Discord guardada no servidor do app (ele a baixa do CDN do Discord uma vez), para o
+// contato aparecer com a última foto conhecida mesmo sem a webview aberta ou sem falar com o Discord.
+// Sem foto, a cor padrão do Discord pelo id (como os avatares padrão).
+export function discordAvatarUrl(id, hash) {
   if (!hash) return null;
   const ext = hash.startsWith('a_') ? 'gif' : 'png';
-  return `https://cdn.discordapp.com/avatars/${id}/${hash}.${ext}?size=${size}`;
+  return `/discord-avatars/${id}/${hash}.${ext}`;
 }
 
 export const contactName = (c) => c.name || c.global_name || c.username || c.id;
@@ -38,8 +40,9 @@ export const contactUrl = (c) => (c.dm_channel_id
   ? `https://discord.com/channels/@me/${c.dm_channel_id}`
   : `https://discord.com/users/${c.id}`);
 
-// Momento para ordenar a lista de DMs: quando foi aberta por último (ou adicionada).
-export const contactTime = (c) => Date.parse(c.opened_at ?? c.created_at) || 0;
+// Momento para ordenar a lista de DMs, como as outras DMs: a última mensagem enviada (ou quando o
+// contato foi adicionado). Só abrir a conversa não muda a posição.
+export const contactTime = (c) => Date.parse(c.last_message_at ?? c.created_at) || 0;
 
 const call = (promise) => promise.catch((e) => {
   showError(e.message);
@@ -72,6 +75,18 @@ export function rememberDm(id, url) {
   const contact = getState().discordContacts[id];
   if (!match || !contact || contact.dm_channel_id) return;
   api(`/users/@me/discord-contacts/${id}`, { method: 'PATCH', body: { dm_channel_id: match[1] } }).catch(() => {});
+}
+
+// A webview enviou uma mensagem no canal channelId: sobe o contato dessa DM para o topo da lista.
+// Se a DM ainda não é conhecida (primeira mensagem), vale para o contato aberto que não tem DM.
+export function markSent(channelId, openId) {
+  const contacts = getState().discordContacts;
+  const open = contacts[openId];
+  const contact = Object.values(contacts).find((c) => c.dm_channel_id === channelId)
+    ?? (open && !open.dm_channel_id ? open : null);
+  if (!contact) return;
+  const body = { sent: true, ...(!contact.dm_channel_id && { dm_channel_id: channelId }) };
+  api(`/users/@me/discord-contacts/${contact.id}`, { method: 'PATCH', body }).catch(() => {});
 }
 
 export const closeDiscordDm = (id) => dispatch({ type: 'CLOSE_DM', d: discordKey(id) });

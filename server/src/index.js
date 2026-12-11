@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ATTACHMENTS_DIR, q } from './db.js';
-import { discordCallback } from './discord.js';
+import { discordAvatar, discordCallback, startDiscordSync } from './discord.js';
 import { mediaProxy } from './embeds.js';
 import { attachGateway } from './gateway.js';
 import { api } from './rest.js';
@@ -57,6 +57,8 @@ app.get('/embed-media', mediaProxy);
 
 // Volta do OAuth2 do Discord (vincular a conta), aberta pelo navegador ou pela janela do app.
 app.get('/discord/callback', discordCallback);
+// Fotos de perfil do Discord guardadas no servidor (contatos e contas vinculadas).
+app.get('/discord-avatars/:id/:file', discordAvatar);
 
 // Em produção (`npm run build` + `npm start`) o próprio servidor entrega o cliente.
 const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'dist');
@@ -74,6 +76,7 @@ app.use((err, _req, res, _next) => {
 
 const server = http.createServer(app);
 attachGateway(server);
+startDiscordSync();
 server.listen(PORT, HOST, () => {
   console.log(`Servidor em http://${HOST}:${PORT}`);
   if (HOST !== '0.0.0.0') return;

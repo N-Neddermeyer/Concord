@@ -333,6 +333,14 @@ const migrations = [
       );
     `);
   },
+  // 11: contatos do Discord ordenados na lista de DMs pela última mensagem enviada pelo app (como
+  // as outras DMs), e não mais por quando a conversa foi aberta. Começa na ordem que já estava.
+  () => {
+    db.exec(`
+      ALTER TABLE discord_contacts ADD COLUMN last_message_at TEXT;
+      UPDATE discord_contacts SET last_message_at = opened_at;
+    `);
+  },
 ];
 
 // Mudanças de esquema rodam com as chaves estrangeiras desligadas (exigência do SQLite
@@ -381,6 +389,7 @@ export const MESSAGE_CALL = MSG.CALL;
 
 export const DATA_DIR = dataDir;
 export const ATTACHMENTS_DIR = path.join(dataDir, 'attachments');
+export const DISCORD_AVATARS_DIR = path.join(dataDir, 'discord-avatars');
 
 const AUTHOR_COLUMNS = 'u.username, u.global_name, u.avatar, u.color, u.banner_color, u.bio';
 
@@ -410,10 +419,24 @@ export const q = {
     INSERT INTO discord_contacts (user_id, discord_id, name, username, global_name, avatar, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)`),
   updateDiscordContact: db.prepare(`
-    UPDATE discord_contacts SET name = ?, username = ?, global_name = ?, avatar = ?, dm_channel_id = ?, opened_at = ?
+    UPDATE discord_contacts SET name = ?, username = ?, global_name = ?, avatar = ?, dm_channel_id = ?, opened_at = ?, last_message_at = ?
     WHERE user_id = ? AND discord_id = ?`),
   deleteDiscordContact: db.prepare('DELETE FROM discord_contacts WHERE user_id = ? AND discord_id = ?'),
   deleteDiscordContactsOf: db.prepare('DELETE FROM discord_contacts WHERE user_id = ?'),
+  // Sincronização com o Discord: um mesmo contato pode estar na lista de várias contas do app.
+  discordContactIds: db.prepare('SELECT DISTINCT discord_id FROM discord_contacts'),
+  discordContactsById: db.prepare('SELECT * FROM discord_contacts WHERE discord_id = ?'),
+  // ?3 = 0 mantém a foto de cada linha (a nova não pôde ser baixada).
+  syncDiscordContact: db.prepare(`
+    UPDATE discord_contacts SET username = ?1, global_name = ?2, avatar = CASE WHEN ?3 THEN ?4 ELSE avatar END
+    WHERE discord_id = ?5`),
+  // Alguém do app (contato ou conta vinculada) usa esse avatar: só esses saem pelo cache local.
+  discordAvatarKnown: db.prepare(`
+    SELECT 1 FROM discord_contacts WHERE discord_id = ?1 AND avatar = ?2
+    UNION ALL SELECT 1 FROM users WHERE discord_id = ?1 AND discord_avatar = ?2 LIMIT 1`),
+  discordAvatarsInUse: db.prepare(`
+    SELECT avatar FROM discord_contacts WHERE discord_id = ?1 AND avatar IS NOT NULL
+    UNION SELECT discord_avatar FROM users WHERE discord_id = ?1 AND discord_avatar IS NOT NULL`),
   ownedGuilds: db.prepare('SELECT id, name FROM guilds WHERE owner_id = ?'),
   deleteNotesOf: db.prepare('DELETE FROM user_notes WHERE user_id = ?1 OR target_id = ?1'),
   relatedRelationships: db.prepare('SELECT user_id, target_id FROM relationships WHERE user_id = ?1 OR target_id = ?1'),
@@ -661,6 +684,7 @@ export const toDiscordContact = (c) => ({
   dm_channel_id: c.dm_channel_id ?? null,
   created_at: c.created_at,
   opened_at: c.opened_at ?? null,
+  last_message_at: c.last_message_at ?? null,
 });
 
 // Pastas da barra de servidores: [{ id, name, color, guild_ids }], como guild_folders no Discord.

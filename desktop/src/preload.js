@@ -39,6 +39,12 @@ contextBridge.exposeInMainWorld('CloneNative', {
       ipcRenderer.on('CLONE_DISCORD_NAVIGATED', listener);
       return () => ipcRenderer.removeListener('CLONE_DISCORD_NAVIGATED', listener);
     },
+    // Uma mensagem foi enviada pelo Discord, no canal (DM) informado.
+    onMessageSent: (callback) => {
+      const listener = (_event, channelId) => callback(String(channelId));
+      ipcRenderer.on('CLONE_DISCORD_SENT', listener);
+      return () => ipcRenderer.removeListener('CLONE_DISCORD_SENT', listener);
+    },
   },
   // Pressione para falar: a tecla (código virtual do Windows, ou null para parar) é lida fora de foco.
   ptt: {

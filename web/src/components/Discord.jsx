@@ -2,7 +2,7 @@ import { ExternalLink, RotateCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useDialogs } from '../lib/dialogs.js';
 import {
-  addDiscordContact, contactAsUser, contactName, contactUrl, discordAvatarUrl, discordNative, linkDiscord, rememberDm, unlinkDiscord,
+  addDiscordContact, contactAsUser, contactName, contactUrl, discordAvatarUrl, discordNative, linkDiscord, markSent, rememberDm, unlinkDiscord,
 } from '../lib/discord.js';
 import { useStore } from '../lib/store.js';
 import Avatar from './Avatar.jsx';
@@ -54,6 +54,7 @@ export function DiscordConversation({ contactId }) {
   }, [contactId, url, covered]);
 
   useEffect(() => discordNative?.onNavigate((navigated) => rememberDm(contactId, navigated)), [contactId]);
+  useEffect(() => discordNative?.onMessageSent?.((channelId) => markSent(channelId, contactId)), [contactId]);
 
   if (!contact) return <div className="chat discord-chat"><div className="discord-placeholder">Contato do Discord não encontrado.</div></div>;
   const user = contactAsUser(contact);

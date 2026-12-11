@@ -21,6 +21,25 @@ const openExternal = (url) => {
   if (/^https?:\/\//i.test(url)) shell.openExternal(url);
 };
 
+// O site do Discord procura o aplicativo instalado no PC pelo servidor RPC local (portas 6463 a
+// 6472) e, quando acha, oferece "abrir no aplicativo". Bloqueadas, a página segue no navegador.
+const LOCAL_DISCORD_RPC = /^(?:https?|wss?):\/\/(?:127\.0\.0\.1|localhost|\[::1\]):64(?:6[3-9]|7[0-2])(?:[/?#]|$)/i;
+
+// Envio de mensagem pelo Discord (POST /api/vN/channels/:id/messages): só o endereço é lido, para
+// subir o contato na lista de DMs do app, como as outras DMs. Conteúdo e token não passam por aqui.
+const SEND_MESSAGE = /^https:\/\/(?:[\w-]+\.)?discord\.com\/api\/(?:v\d+\/)?channels\/(\d{17,20})\/messages(?:[?#]|$)/i;
+let onMessageSent = () => {};
+
+// Caminho de uma URL do Discord que a própria página pode abrir sem recarregar.
+const inPagePath = (url) => {
+  try {
+    const u = new URL(url);
+    return isDiscord(url) && /^\/(channels|users)\//.test(u.pathname) ? u.pathname + u.search + u.hash : null;
+  } catch {
+    return null;
+  }
+};
+
 let configured = false;
 function discordSession() {
   const ses = session.fromPartition(PARTITION);
@@ -34,6 +53,13 @@ function discordSession() {
     callback(isDiscord(details.requestingUrl ?? contents.getURL()) && allowed.has(permission));
   });
   ses.setPermissionCheckHandler((_contents, permission, origin) => isDiscord(origin) && allowed.has(permission));
+  // A sessão só aceita um observador de requisições: o bloqueio do RPC e o aviso de envio ficam juntos.
+  ses.webRequest.onBeforeRequest((details, callback) => {
+    if (LOCAL_DISCORD_RPC.test(details.url)) return callback({ cancel: true });
+    const sent = details.method === 'POST' && SEND_MESSAGE.exec(details.url);
+    if (sent) onMessageSent(sent[1]);
+    callback({});
+  });
   return ses;
 }
 
@@ -59,6 +85,8 @@ function registerDiscord({ getMainWindow, appOrigin, on, handle }) {
   let visible = false;
   let currentKey = null; // contato aberto na view
 
+  onMessageSent = (channelId) => getMainWindow()?.webContents.send('CLONE_DISCORD_SENT', channelId);
+
   const zoom = () => getMainWindow()?.webContents.getZoomFactor() ?? 1;
   // Retângulo em px CSS da página -> px da janela (DIP), considerando o zoom do app.
   const applyBounds = (rect) => {
@@ -73,7 +101,15 @@ function registerDiscord({ getMainWindow, appOrigin, on, handle }) {
     if (!win) return null;
     if (view) return view;
     view = new WebContentsView({
-      webPreferences: { session: discordSession(), sandbox: true, contextIsolation: true, nodeIntegration: false },
+      webPreferences: {
+        session: discordSession(),
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        // Escondida, a view continua com os timers em dia: sem isso o Chromium os segura, o Discord
+        // deixa de mandar os sinais de vida da conexão e cai ("Conectando…" ao voltar).
+        backgroundThrottling: false,
+      },
     });
     view.setBackgroundColor('#313338');
     win.contentView.addChildView(view);
@@ -83,6 +119,11 @@ function registerDiscord({ getMainWindow, appOrigin, on, handle }) {
     const report = (_event, url) => win.webContents.send('CLONE_DISCORD_NAVIGATED', url);
     contents.on('did-navigate', report);
     contents.on('did-navigate-in-page', report);
+    // A página do Discord travou ou foi encerrada: carrega de novo a conversa aberta.
+    contents.on('render-process-gone', (_event, details) => {
+      if (details.reason === 'clean-exit') return;
+      setTimeout(() => view && !contents.isDestroyed() && contents.reload(), 1000);
+    });
     contents.on('before-input-event', (event, input) => {
       if (input.type === 'keyDown' && (input.control || input.meta) && input.shift && input.key.toLowerCase() === 'i') {
         contents.toggleDevTools();
@@ -90,6 +131,18 @@ function registerDiscord({ getMainWindow, appOrigin, on, handle }) {
       }
     });
     return view;
+  };
+
+  // Trocar de contato com o Discord já aberto (e logado): a própria página troca de conversa, como
+  // ao clicar numa DM lá, sem recarregar nem reconectar. Fora disso (primeira vez, tela de login),
+  // carrega a URL.
+  const navigate = (url) => {
+    const contents = view.webContents;
+    const target = inPagePath(url);
+    if (!target || contents.isLoading() || !inPagePath(contents.getURL())) return contents.loadURL(url);
+    contents.executeJavaScript(
+      `history.pushState(null, '', ${JSON.stringify(target)}); dispatchEvent(new PopStateEvent('popstate', { state: null })); true`,
+    ).catch(() => contents.loadURL(url));
   };
 
   // Abre (ou troca) a conversa: só URLs do Discord.
@@ -103,7 +156,7 @@ function registerDiscord({ getMainWindow, appOrigin, on, handle }) {
     const key = String(payload.key ?? url);
     if (key !== currentKey || !view.webContents.getURL()) {
       currentKey = key;
-      view.webContents.loadURL(url);
+      navigate(url);
     }
   });
   on('CLONE_DISCORD_BOUNDS', (rect) => visible && applyBounds(rect));
